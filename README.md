@@ -5,6 +5,17 @@ Self-hosted, single Docker container, no license fees, no outside calls.
 
 ## Quick start
 
+On a Linux server with Docker and git, as root:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rhinopctec/RhinoDocs-v1.1/main/install.sh | bash
+```
+
+This installs to `~/docker/rhinodocs`, creates `.env` with a new vault key, and starts RhinoDocs. Run it again to update; it backs up first and keeps your `.env`.
+If port 8080 is taken, end the command with `| RHINODOCS_PORT=8090 bash`.
+
+### Manual install
+
 ```bash
 # On your Docker host (e.g. in /root/docker)
 git clone https://github.com/rhinopctec/RhinoDocs-v1.1.git rhinodocs && cd rhinodocs
