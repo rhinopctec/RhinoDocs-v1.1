@@ -7,4 +7,5 @@ cryptography==44.0.0
 httpx==0.28.1
 psycopg[binary]==3.2.3
 segno==1.6.6
+pyjwt==2.10.1
 tzdata==2025.2

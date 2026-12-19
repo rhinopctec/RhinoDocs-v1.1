@@ -15,6 +15,8 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 # --------------------------------------------------------------------------- config
 DATA_DIR = os.getenv("RHINODOCS_DATA_DIR", "/data")
 os.makedirs(DATA_DIR, exist_ok=True)
+FILES_DIR = os.path.join(DATA_DIR, "files")
+MAX_UPLOAD_MB = int(os.getenv("RHINODOCS_MAX_UPLOAD_MB", "25"))
 DATABASE_URL = os.getenv("DATABASE_URL", f"sqlite:///{DATA_DIR}/rhinodocs.db")
 SESSION_HOURS = int(os.getenv("RHINODOCS_SESSION_HOURS", "12"))
 COOKIE_SECURE = os.getenv("RHINODOCS_COOKIE_SECURE", "false").lower() == "true"
@@ -105,7 +107,7 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     pw_hash: Mapped[str] = mapped_column(String(200))
-    role: Mapped[str] = mapped_column(String(20), default="editor")  # admin | editor | viewer
+    role: Mapped[str] = mapped_column(String(20), default="editor")  # admin | editor | viewer | client
     active: Mapped[bool] = mapped_column(Boolean, default=True)
     created: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_login: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
@@ -132,6 +134,41 @@ class RecoveryCode(Base):
     __tablename__ = "recovery_codes"
     code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
+class SsoIdentity(Base):
+    """Ties an account to one person at the single sign-on provider."""
+    __tablename__ = "sso_identities"
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)  # hash of issuer and user ID there
+    user_id: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class ClientAccess(Base):
+    """The one organization a user with the client role can see."""
+    __tablename__ = "client_access"
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class SharedDocument(Base):
+    """Documents an editor has chosen to show in the client portal."""
+    __tablename__ = "shared_documents"
+    document_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+
+
+class Attachment(Base):
+    """A file in FILES_DIR, attached to a record, document or organization."""
+    __tablename__ = "attachments"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # record | document | org
+    obj_id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    stored: Mapped[str] = mapped_column(String(64), unique=True)  # random name on disk
+    mime: Mapped[str] = mapped_column(String(60), default="")  # set only for images and PDFs that open in the browser
+    size: Mapped[int] = mapped_column(Integer, default=0)
+    shared: Mapped[bool] = mapped_column(Boolean, default=False)  # shown in the client portal
+    created: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(200), default="")
 
 
 class ApiKey(Base):

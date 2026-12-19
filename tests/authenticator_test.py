@@ -125,7 +125,7 @@ def enroll():
 t, s, recovery = enroll()
 check("a viewer can use it", Client().login(**who)[1] == {"ok": False, "code_required": True})
 listed = {u["email"]: u["authenticator"] for u in a.call("GET", "/api/users")[1]}
-check("the user list shows who has it", listed == {EMAIL: False, USER["email"]: True}, listed)
+check("the user list shows who has it", (listed[EMAIL], listed[USER["email"]]) == (False, True), listed)
 check("a non-admin can't reset it", t.call("DELETE", f"/api/users/{uid}/authenticator")[0] == 403)
 check("an admin can reset it", a.call("DELETE", f"/api/users/{uid}/authenticator")[0] == 200 and Client().login(**who)[1] == {"ok": True})
 

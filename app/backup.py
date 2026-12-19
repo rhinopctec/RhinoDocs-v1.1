@@ -3,6 +3,8 @@
 Usage (inside the container):  python -m app.backup [keep_count]
 Creates /data/backups/rhinodocs-YYYYmmdd-HHMMSS.tar.gz containing the database snapshot
 and the vault key (.secret_key). Keeps the newest N archives (default 14).
+Attached files are kept once in /data/backups/files instead of in every archive.
+To restore them, copy that folder back to /data/files.
 """
 import glob
 import os
@@ -10,9 +12,23 @@ import sqlite3
 import sys
 import tarfile
 import tempfile
+import time
 from datetime import datetime
 
-from .core import DATA_DIR, DATABASE_URL
+from .core import DATA_DIR, DATABASE_URL, FILES_DIR
+
+
+def mirror_files(out_dir):
+    """Attached files never change, so a link to each one is enough. Deleted ones are kept for 30 days."""
+    target = os.path.join(out_dir, "files")
+    os.makedirs(target, exist_ok=True)
+    live = {f for f in os.listdir(FILES_DIR) if not f.endswith(".part")} if os.path.isdir(FILES_DIR) else set()
+    for name in live - set(os.listdir(target)):
+        os.link(os.path.join(FILES_DIR, name), os.path.join(target, name))
+    for name in set(os.listdir(target)) - live:
+        path = os.path.join(target, name)
+        if time.time() - os.stat(path).st_ctime > 30 * 86400:  # changes when the original is deleted
+            os.remove(path)
 
 
 def main(keep=14):
@@ -34,6 +50,7 @@ def main(keep=14):
             if os.path.exists(key):
                 tar.add(key, arcname=".secret_key")
     os.chmod(target, 0o600)
+    mirror_files(out_dir)
     archives = sorted(glob.glob(os.path.join(out_dir, "rhinodocs-*.tar.gz")))
     for old in archives[:-keep]:
         os.remove(old)

@@ -162,7 +162,7 @@ td.nowrap{white-space:nowrap}
 .meter .v{text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 
 /* ---------- tabs */
-.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 0 20px;overflow-x:auto}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line);margin:0 0 20px;overflow-x:auto;overflow-y:hidden}
 .tabs a{display:flex;gap:6px;align-items:center;padding:9px 10px;color:var(--muted);border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;font-weight:500;font-size:13px}
 .tabs a .n{font-size:11px;color:var(--faint);font-weight:500}
 .tabs a.on{color:var(--text);border-color:var(--brand)}
@@ -233,4 +233,18 @@ td.nowrap{white-space:nowrap}
 .ftable th{background:none;border:none;padding:4px}
 
 @media(max-width:1000px){.layout{grid-template-columns:1fr}.side{position:static;height:auto}.formgrid,.split,.fields,.side-panel,.auth{grid-template-columns:1fr}.g2{grid-template-columns:1fr}.auth-brand{display:none}.meter{grid-template-columns:120px 1fr 40px}}
+.or{display:flex;align-items:center;gap:10px;color:var(--faint);font-size:12px;margin:14px 0}.or::before,.or::after{content:"";flex:1;border-top:1px solid var(--line)}
+.thumbs{display:flex;flex-wrap:wrap;gap:8px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.thumbs img{width:92px;height:70px;object-fit:cover;border-radius:6px;border:1px solid var(--line);display:block}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.diagram{overflow:auto;padding:8px;text-align:center}
+.diagram .edges path{fill:none;stroke:var(--line-strong);stroke-width:1.5}
+.diagram .edges .extra{stroke-dasharray:5 4;stroke:var(--brand)}
+.diagram .note{font-size:10.5px;fill:var(--muted);text-anchor:middle;paint-order:stroke;stroke:var(--surface);stroke-width:4px}
+.diagram .node rect{fill:var(--surface);stroke:var(--line-strong)}
+.diagram .node .ic{fill:none;color:var(--muted)}
+.diagram a:hover{text-decoration:none}.diagram a:hover rect{stroke:var(--brand);fill:var(--hover)}
+.diagram .nm{font-size:12.5px;font-weight:600;fill:var(--text)}.diagram .sb{font-size:11px;fill:var(--muted)}
+.diagram .node.bad rect{stroke:var(--bad)}.diagram .ok circle{fill:var(--ok)}.diagram .warn circle{fill:var(--warn)}.diagram .bad circle{fill:var(--bad)}
+@media print{.diagram svg{max-width:100%;height:auto}}
 @media print{.side,.top,.btn,.tabs{display:none!important}.layout{display:block}body{background:#fff}.card{box-shadow:none}}

@@ -9,21 +9,22 @@ from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, or_, select
 
-from . import alerts, connectors, integrations, sync, totp
+from . import alerts, connectors, integrations, portal, sso, sync, totp
 from .alerts import expirations
-from .core import (APP_NAME, COOKIE_SECURE, STALE_DOC_DAYS, ApiKey, Audit, Base, Connection,
-                   Document, DocumentVersion, ExternalLink, Organization, Password, Record, RecordType,
-                   Relation, SessionLocal, SessionToken, Ticket, User, UserTotp, check_pw, decrypt,
+from .core import (APP_NAME, COOKIE_SECURE, FILES_DIR, MAX_UPLOAD_MB, STALE_DOC_DAYS, ApiKey, Attachment,
+                   Audit, Base, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
+                   Organization, Password, Record, RecordType, Relation, SessionLocal, SessionToken,
+                   SharedDocument, SsoIdentity, Ticket, User, UserTotp, check_pw, decrypt,
                    encrypt, engine, get_setting, hash_pw, new_session_token, put_setting,
                    session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -32,6 +33,7 @@ app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redo
 @app.on_event("startup")
 def startup():
     Base.metadata.create_all(engine)
+    os.makedirs(FILES_DIR, exist_ok=True)
     with SessionLocal() as db:
         for t in BUILTIN_TYPES:
             rt = db.scalar(select(RecordType).where(RecordType.slug == t["slug"]))
@@ -62,6 +64,9 @@ async def security_headers(request: Request, call_next):
 
 
 # --------------------------------------------------------------------------- deps
+STAFF = ("admin", "editor", "viewer")
+
+
 def get_db():
     db = SessionLocal()
     try:
@@ -75,7 +80,8 @@ def client_ip(request: Request) -> str:
             or (request.client.host if request.client else ""))
 
 
-def current_user(request: Request, db=Depends(get_db)) -> User:
+def signed_in(request: Request, db=Depends(get_db)) -> User:
+    """Anyone with a valid session, clients included. Use only for a person's own account and the portal."""
     # API key (integrations / scripts)
     key = request.headers.get("x-api-key") or ""
     auth = request.headers.get("authorization", "")
@@ -101,6 +107,13 @@ def current_user(request: Request, db=Depends(get_db)) -> User:
                     raise HTTPException(403, "Missing CSRF header")
                 return u
     raise HTTPException(401, "Not authenticated")
+
+
+def current_user(u: User = Depends(signed_in)) -> User:
+    """Staff only. Everything uses this, so a client is refused unless an endpoint was written for the portal."""
+    if u.role not in STAFF:
+        raise HTTPException(403, "Not available in the client portal")
+    return u
 
 
 def editor(u: User = Depends(current_user)) -> User:
@@ -165,7 +178,9 @@ def _start_session(db, user, response: Response):
 
 @app.get("/api/setup")
 def setup_status(db=Depends(get_db)):
-    return {"needs_setup": not db.scalar(select(func.count(User.id))), "brand": APP_NAME, "version": VERSION}
+    cfg = sso.config(db)
+    return {"needs_setup": not db.scalar(select(func.count(User.id))), "brand": APP_NAME, "version": VERSION,
+            "sso": (cfg["label"] or "single sign-on") if sso.ready(cfg) else ""}
 
 
 @app.post("/api/setup")
@@ -215,9 +230,9 @@ def logout(request: Request, response: Response, db=Depends(get_db)):
 
 
 @app.get("/api/auth/me")
-def me(u: User = Depends(current_user), db=Depends(get_db)):
+def me(u: User = Depends(signed_in), db=Depends(get_db)):
     return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "brand": APP_NAME, "version": VERSION,
-            "authenticator": bool(_totp_row(db, u))}
+            "authenticator": bool(_totp_row(db, u)), "org_id": portal.org_for(db, u) if u.role == "client" else None}
 
 
 class PwChange(BaseModel):
@@ -226,7 +241,7 @@ class PwChange(BaseModel):
 
 
 @app.post("/api/auth/password")
-def change_password(data: PwChange, request: Request, u: User = Depends(current_user), db=Depends(get_db)):
+def change_password(data: PwChange, request: Request, u: User = Depends(signed_in), db=Depends(get_db)):
     u = db.get(User, u.id)
     if not check_pw(data.current, u.pw_hash):
         raise HTTPException(400, "Current password is incorrect")
@@ -266,7 +281,7 @@ def _confirm_password(u, password: str):
     _failed.pop(key, None)
 
 
-def browser_user(request: Request, u: User = Depends(current_user)) -> User:
+def browser_user(request: Request, u: User = Depends(signed_in)) -> User:
     """Sign-in security can only be changed from a signed-in browser, never with an API key."""
     if request.headers.get("x-api-key") or request.headers.get("authorization"):
         raise HTTPException(403, "Not available with an API key")
@@ -354,13 +369,140 @@ def authenticator_reset(uid: int, request: Request, me_: User = Depends(admin), 
     return {"ok": True}
 
 
+# --------------------------------------------------------------------------- single sign-on
+@app.get("/api/auth/sso/login")
+def sso_login(request: Request, db=Depends(get_db)):
+    cfg = sso.config(db)
+    if not sso.ready(cfg):
+        return RedirectResponse("/?sso=off", 303)
+    try:
+        url, cookie = sso.start(cfg)
+    except sso.SsoError as e:
+        audit(db, request, "", "sso_failed", "user", detail=e.detail)
+        db.commit()
+        return RedirectResponse(f"/?sso={e.code}", 303)
+    resp = RedirectResponse(url, 303)
+    # Lax, because the provider sends the browser back from another site
+    resp.set_cookie(sso.COOKIE, cookie, max_age=sso.MAX_AGE, path="/api/auth/sso", httponly=True, samesite="lax", secure=COOKIE_SECURE)
+    return resp
+
+
+@app.get("/api/auth/sso/callback")
+def sso_callback(request: Request, db=Depends(get_db)):
+    cfg = sso.config(db)
+    try:
+        if not sso.ready(cfg):
+            raise sso.SsoError("off", "Single sign-on is turned off")
+        u, created = sso.find_user(db, cfg, sso.finish(cfg, request.cookies.get(sso.COOKIE), request.query_params))
+    except sso.SsoError as e:
+        db.rollback()
+        audit(db, request, "", "sso_failed", "user", detail=e.detail)
+        db.commit()
+        resp = RedirectResponse(f"/?sso={e.code}", 303)
+    else:
+        resp = RedirectResponse("/", 303)
+        if created:
+            audit(db, request, u, "create", "user", u.id, detail=f"{u.email} (single sign-on)")
+        audit(db, request, u, "login", "user", u.id, detail="single sign-on")
+        _start_session(db, u, resp)
+    resp.delete_cookie(sso.COOKIE, path="/api/auth/sso")
+    return resp
+
+
+class SsoIn(BaseModel):
+    enabled: bool = False
+    label: str = Field("", max_length=40)
+    issuer: str = ""
+    client_id: str = ""
+    client_secret: str = ""  # blank keeps the saved one
+    app_url: str = ""
+    create_users: bool = False
+    role: str = "viewer"
+
+
+def sso_out(cfg):
+    out = {k: v for k, v in cfg.items() if k != "client_secret"}
+    return out | {"saved": bool(cfg["client_secret"]), "redirect_uri": sso.redirect_uri(cfg) if cfg["app_url"] else ""}
+
+
+@app.get("/api/sso")
+def get_sso(_: User = Depends(admin), db=Depends(get_db)):
+    return sso_out(sso.config(db))
+
+
+@app.put("/api/sso")
+def save_sso(data: SsoIn, request: Request, u: User = Depends(admin), _: User = Depends(browser_user), db=Depends(get_db)):
+    old = sso.config(db)
+    cfg = data.model_dump() | {k: getattr(data, k).strip() for k in ("label", "issuer", "client_id", "client_secret", "app_url")}
+    cfg["issuer"], cfg["app_url"] = cfg["issuer"].rstrip("/"), cfg["app_url"].rstrip("/")
+    moved = (cfg["issuer"], cfg["client_id"]) != (old["issuer"], old["client_id"])
+    if cfg["role"] not in ("viewer", "editor"):
+        raise HTTPException(400, "New accounts can only be viewers or editors")
+    if not cfg["client_secret"]:
+        if moved and old["client_secret"] and cfg["enabled"]:
+            raise HTTPException(400, "The provider changed, so enter the client secret again")
+        cfg["client_secret"] = "" if moved else old["client_secret"]
+    if cfg["enabled"]:
+        if not (cfg["issuer"] and cfg["client_id"] and cfg["client_secret"]):
+            raise HTTPException(400, "Enter the issuer address, client ID and client secret")
+        if not re.match(r"https?://[^/\s]+$", cfg["app_url"]):
+            raise HTTPException(400, "Enter this site's address, such as https://docs.example.com")
+        if not sso.secure_url(cfg["issuer"]):
+            raise HTTPException(400, "The issuer address must start with https://")
+        if sso.is_entra(cfg["issuer"]) and re.search(r"/(common|organizations|consumers)(/|$)", cfg["issuer"]):
+            raise HTTPException(400, "Use your own tenant ID in the issuer address. Otherwise people from any company could sign in.")
+        try:
+            sso.discover(cfg["issuer"], fresh=True)
+        except sso.SsoError as e:
+            raise HTTPException(400, e.detail)
+    if moved:
+        for x in db.scalars(select(SsoIdentity)):
+            db.delete(x)
+    put_setting(db, "sso", cfg)
+    audit(db, request, u, "update", "sso", detail=f"{'on' if cfg['enabled'] else 'off'}, {cfg['issuer']}")
+    db.commit()
+    return sso_out(cfg)
+
+
+@app.delete("/api/users/{uid}/sso")
+def sso_unlink(uid: int, request: Request, me_: User = Depends(admin), _: User = Depends(browser_user), db=Depends(get_db)):
+    """Let the next person with this email address at the provider claim the account."""
+    u = get_or_404(db, User, uid)
+    for x in db.scalars(select(SsoIdentity).where(SsoIdentity.user_id == uid)):
+        db.delete(x)
+    audit(db, request, me_, "sso_unlink", "user", uid, detail=u.email)
+    db.commit()
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------- users & API keys
 class UserIn(BaseModel):
     email: str
     name: str = ""
     role: str = "editor"
+    org_id: Optional[int] = None  # for clients, the organization they can see
     password: Optional[str] = None
     active: bool = True
+
+
+def _set_role(db, u, data: UserIn):
+    """Set the role, and for a client the one organization they can see."""
+    if data.role not in (*STAFF, "client"):
+        raise HTTPException(400, "Bad role")
+    if data.role == "client" and not (data.org_id and db.get(Organization, data.org_id)):
+        raise HTTPException(400, "Choose the organization this client belongs to")
+    u.role = data.role
+    db.flush()
+    row = db.get(ClientAccess, u.id)
+    if data.role == "client":
+        if row:
+            row.org_id = data.org_id
+        else:
+            db.add(ClientAccess(user_id=u.id, org_id=data.org_id))
+        for k in db.scalars(select(ApiKey).where(ApiKey.user_id == u.id)):
+            db.delete(k)
+    elif row:
+        db.delete(row)
 
 
 def user_out(u):
@@ -371,19 +513,20 @@ def user_out(u):
 @app.get("/api/users")
 def list_users(_: User = Depends(admin), db=Depends(get_db)):
     on = set(db.scalars(select(UserTotp.user_id).where(UserTotp.enabled.is_(True))))
-    return [user_out(u) | {"authenticator": u.id in on} for u in db.scalars(select(User).order_by(User.email))]
+    linked = set(db.scalars(select(SsoIdentity.user_id)))
+    access = {x.user_id: x.org_id for x in db.scalars(select(ClientAccess))}
+    return [user_out(u) | {"authenticator": u.id in on, "sso": u.id in linked, "org_id": access.get(u.id)} for u in db.scalars(select(User).order_by(User.email))]
 
 
 @app.post("/api/users")
 def create_user(data: UserIn, request: Request, me_: User = Depends(admin), db=Depends(get_db)):
-    if data.role not in ("admin", "editor", "viewer"):
-        raise HTTPException(400, "Bad role")
     if not data.password or len(data.password) < 10:
         raise HTTPException(400, "Password must be at least 10 characters")
     if db.scalar(select(User).where(User.email == data.email.lower())):
         raise HTTPException(400, "Email already exists")
-    u = User(email=data.email.lower(), name=data.name, role=data.role, pw_hash=hash_pw(data.password), active=data.active)
+    u = User(email=data.email.lower(), name=data.name, role="client", pw_hash=hash_pw(data.password), active=data.active)
     db.add(u)
+    _set_role(db, u, data)
     db.commit()
     audit(db, request, me_, "create", "user", u.id, detail=u.email)
     db.commit()
@@ -393,9 +536,8 @@ def create_user(data: UserIn, request: Request, me_: User = Depends(admin), db=D
 @app.put("/api/users/{uid}")
 def update_user(uid: int, data: UserIn, request: Request, me_: User = Depends(admin), db=Depends(get_db)):
     u = get_or_404(db, User, uid)
-    if data.role not in ("admin", "editor", "viewer"):
-        raise HTTPException(400, "Bad role")
-    u.name, u.role, u.active = data.name, data.role, data.active
+    _set_role(db, u, data)
+    u.name, u.active = data.name, data.active
     if data.password:
         if len(data.password) < 10:
             raise HTTPException(400, "Password must be at least 10 characters")
@@ -488,6 +630,7 @@ def get_org(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
         .where(Record.org_id == oid, Record.archived == False).group_by(RecordType.slug)).all()}  # noqa: E712
     d["counts"]["passwords"] = db.scalar(select(func.count(Password.id)).where(Password.org_id == oid))
     d["counts"]["documents"] = db.scalar(select(func.count(Document.id)).where(Document.org_id == oid))
+    d["counts"]["files"] = len(portal.org_files(db, oid))
     d["health"] = org_health(db, oid)
     d["expirations"] = expirations(db, oid)
     d["tickets"] = [{"number": t.number, "title": t.title, "state": t.state, "priority": t.priority, "url": t.url, "updated": t.updated}
@@ -508,8 +651,17 @@ def update_org(oid: int, data: OrgIn, request: Request, u: User = Depends(editor
 @app.delete("/api/orgs/{oid}")
 def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
     o = get_or_404(db, Organization, oid)
+    # IDs can be used again, so nothing may be left pointing at them
+    gone = _drop_files(db, "org", oid)
+    _drop_relations(db, "org", oid)
+    for c in db.scalars(select(ClientAccess).where(ClientAccess.org_id == oid)):
+        db.delete(c)
     for m, kind in ((Record, "record"), (Password, "password"), (Document, "document")):
         for x in db.scalars(select(m).where(m.org_id == oid)):
+            gone += _drop_files(db, kind, x.id)
+            _drop_relations(db, kind, x.id)
+            if kind == "document":
+                _unshare(db, x.id)
             for link in db.scalars(select(ExternalLink).where(ExternalLink.kind == kind, ExternalLink.obj_id == x.id)):
                 db.delete(link)
             db.delete(x)
@@ -520,6 +672,7 @@ def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(
     db.delete(o)
     audit(db, request, u, "delete", "org", oid, oid, o.name)
     db.commit()
+    _remove_stored(gone)
     return {"ok": True}
 
 
@@ -697,9 +850,11 @@ def delete_record(rid: int, request: Request, u: User = Depends(editor), db=Depe
     r = get_or_404(db, Record, rid)
     _drop_relations(db, "record", rid)
     _drop_links(db, "record", rid)
+    gone = _drop_files(db, "record", rid)
     db.delete(r)
     audit(db, request, u, "delete", "record", rid, r.org_id, r.name)
     db.commit()
+    _remove_stored(gone)
     return {"ok": True}
 
 
@@ -833,7 +988,8 @@ def list_docs(org_id: Optional[int] = None, scope: str = "", q: str = "", u: Use
         stmt = stmt.where(or_(func.lower(Document.title).like(like), func.lower(Document.body).like(like),
                               func.lower(Document.tags).like(like)))
     orgs = {o.id: o for o in db.scalars(select(Organization))}
-    return [doc_out(d, False, orgs.get(d.org_id)) for d in db.scalars(stmt.order_by(Document.folder, Document.title))]
+    shared = set(db.scalars(select(SharedDocument.document_id)))
+    return [doc_out(d, False, orgs.get(d.org_id)) | {"shared": d.id in shared} for d in db.scalars(stmt.order_by(Document.folder, Document.title))]
 
 
 @app.post("/api/documents")
@@ -852,13 +1008,42 @@ def create_doc(data: DocIn, request: Request, u: User = Depends(editor), db=Depe
 @app.get("/api/documents/{did}")
 def get_doc(did: int, u: User = Depends(current_user), db=Depends(get_db)):
     d = get_or_404(db, Document, did)
-    return doc_out(d, True, db.get(Organization, d.org_id) if d.org_id else None)
+    return doc_out(d, True, db.get(Organization, d.org_id) if d.org_id else None) | {"shared": bool(db.get(SharedDocument, did))}
+
+
+class ShareIn(BaseModel):
+    shared: bool
+
+
+def _unshare(db, did):
+    row = db.get(SharedDocument, did)
+    if row:
+        db.delete(row)
+
+
+@app.put("/api/documents/{did}/shared")
+def share_doc(did: int, data: ShareIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    """Show or hide a document in the client portal."""
+    d = get_or_404(db, Document, did)
+    if not d.org_id:
+        raise HTTPException(400, "Knowledge base articles are for your team. Only an organization's documents can be shared.")
+    if data.shared:
+        db.merge(SharedDocument(document_id=did))
+    else:
+        _unshare(db, did)
+    audit(db, request, u, "share" if data.shared else "unshare", "document", did, d.org_id, d.title)
+    db.commit()
+    return {"ok": True}
 
 
 @app.put("/api/documents/{did}")
 def update_doc(did: int, data: DocIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
     d = get_or_404(db, Document, did)
     changed = d.body != data.body or d.title != data.title
+    if data.org_id != d.org_id:  # it must not reach a different client by being moved
+        _unshare(db, did)
+        for x in db.scalars(select(Attachment).where(Attachment.kind == "document", Attachment.obj_id == did)):
+            x.shared = False
     for k, v in data.model_dump().items():
         setattr(d, k, v)
     d.updated_by = u.email
@@ -893,8 +1078,198 @@ def delete_doc(did: int, request: Request, u: User = Depends(editor), db=Depends
     for v in db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == did)):
         db.delete(v)
     _drop_relations(db, "document", did)
+    _unshare(db, did)
+    gone = _drop_files(db, "document", did)
     db.delete(d)
     audit(db, request, u, "delete", "document", did, d.org_id, d.title)
+    db.commit()
+    _remove_stored(gone)
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- files
+FILE_PARENTS = {"record": Record, "document": Document, "org": Organization}
+
+
+def _file_type(head: bytes) -> str:
+    """Only these open in the browser. Everything else is always a download, whatever its name says."""
+    for start, mime in ((b"\x89PNG\r\n", "image/png"), (b"\xff\xd8\xff", "image/jpeg"), (b"GIF8", "image/gif"), (b"%PDF-", "application/pdf")):
+        if head.startswith(start):
+            return mime
+    return "image/webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else ""
+
+
+def file_out(f):
+    return {"id": f.id, "kind": f.kind, "obj_id": f.obj_id, "name": f.name, "mime": f.mime, "size": f.size, "shared": f.shared,
+            "created": iso(f.created), "created_by": f.created_by}
+
+
+def _drop_files(db, kind, oid):
+    """Forget an item's files. Returns what to remove from disk once the change is saved."""
+    rows = db.scalars(select(Attachment).where(Attachment.kind == kind, Attachment.obj_id == oid)).all()
+    for f in rows:
+        db.delete(f)
+    return [f.stored for f in rows]
+
+
+def _remove_stored(names):
+    for n in names:
+        try:
+            os.remove(os.path.join(FILES_DIR, n))
+        except FileNotFoundError:
+            pass
+
+
+def _send_file(f):
+    path = os.path.join(FILES_DIR, f.stored)
+    if not os.path.exists(path):
+        raise HTTPException(404, "The file is missing from the server")
+    return FileResponse(path, media_type=f.mime or "application/octet-stream", filename=f.name, headers={"Cache-Control": "private, no-cache"},
+                        content_disposition_type="inline" if f.mime else "attachment")
+
+
+@app.get("/api/files")
+def list_files(kind: str, obj_id: int, u: User = Depends(current_user), db=Depends(get_db)):
+    return [file_out(f) for f in db.scalars(select(Attachment).where(Attachment.kind == kind, Attachment.obj_id == obj_id).order_by(Attachment.name))]
+
+
+@app.get("/api/orgs/{oid}/files")
+def list_org_files(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    get_or_404(db, Organization, oid)
+    return [file_out(f) | {"parent": None if f.kind == "org" else _label(db, f.kind, f.obj_id)} for f in portal.org_files(db, oid)]
+
+
+@app.post("/api/files")
+async def upload_file(kind: str, obj_id: int, name: str, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    """The request body is the file itself."""
+    if kind not in FILE_PARENTS:
+        raise HTTPException(400, "Files can be attached to assets, documents and organizations")
+    parent = get_or_404(db, FILE_PARENTS[kind], obj_id)
+    name = re.sub(r"[\x00-\x1f\x7f]", "", name.replace("\\", "/").split("/")[-1]).strip()
+    if len(name) > 200:
+        stem, ext = os.path.splitext(name)
+        name = stem[:200 - len(ext[:20])] + ext[:20]
+    if not name:
+        raise HTTPException(400, "The file needs a name")
+    stored, limit, size, head = secrets.token_hex(24), MAX_UPLOAD_MB * 1024 * 1024, 0, b""
+    part = os.path.join(FILES_DIR, stored + ".part")
+    try:
+        with open(part, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > limit:
+                    raise HTTPException(413, f"Files can be up to {MAX_UPLOAD_MB} MB")
+                if len(head) < 16:
+                    head += chunk[:16]
+                out.write(chunk)
+        if not size:
+            raise HTTPException(400, "The file is empty")
+        os.replace(part, os.path.join(FILES_DIR, stored))
+    except OSError:
+        raise HTTPException(507, "The server couldn't save the file. Check its free disk space.")
+    finally:
+        _remove_stored([stored + ".part"])
+    f = Attachment(kind=kind, obj_id=obj_id, name=name, stored=stored, mime=_file_type(head), size=size, created_by=u.email)
+    db.add(f)
+    db.flush()
+    audit(db, request, u, "upload", "file", f.id, obj_id if kind == "org" else parent.org_id, name)
+    db.commit()
+    return file_out(f)
+
+
+@app.get("/api/files/{fid}")
+def get_file(fid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    return _send_file(get_or_404(db, Attachment, fid))
+
+
+@app.put("/api/files/{fid}/shared")
+def share_file(fid: int, data: ShareIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    """Show or hide a file in the client portal."""
+    f = get_or_404(db, Attachment, fid)
+    oid = portal.file_org(db, f)
+    if not oid:
+        raise HTTPException(400, "Knowledge base files are for your team. Only an organization's files can be shared.")
+    f.shared = data.shared
+    audit(db, request, u, "share" if data.shared else "unshare", "file", fid, oid, f.name)
+    db.commit()
+    return file_out(f)
+
+
+@app.delete("/api/files/{fid}")
+def delete_file(fid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    f = get_or_404(db, Attachment, fid)
+    audit(db, request, u, "delete", "file", fid, portal.file_org(db, f), f.name)
+    db.delete(f)
+    db.commit()
+    _remove_stored([f.stored])
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- network diagram and client portal
+@app.get("/api/orgs/{oid}/diagram")
+def org_diagram(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    get_or_404(db, Organization, oid)
+    return portal.diagram(db, oid)
+
+
+def portal_org(org_id: Optional[int] = None, u: User = Depends(signed_in), db=Depends(get_db)) -> Organization:
+    """A client always gets their own organization. Staff can preview any of them."""
+    oid = org_id
+    if u.role == "client":
+        oid = portal.org_for(db, u)
+        if not oid:
+            raise HTTPException(403, "Your account isn't linked to an organization yet. Ask your IT provider.")
+        if org_id is not None and org_id != oid:
+            raise HTTPException(404, "Organization not found")
+    elif u.role not in STAFF:
+        raise HTTPException(403, "Not allowed")
+    return get_or_404(db, Organization, oid or 0)
+
+
+@app.get("/api/portal")
+def portal_overview(org: Organization = Depends(portal_org), db=Depends(get_db)):
+    return portal.overview(db, org)
+
+
+@app.get("/api/portal/diagram")
+def portal_diagram(org: Organization = Depends(portal_org), db=Depends(get_db)):
+    return portal.diagram(db, org.id, client=True)
+
+
+@app.get("/api/portal/documents/{did}")
+def portal_document(did: int, org: Organization = Depends(portal_org), db=Depends(get_db)):
+    d = portal.shared_document(db, org.id, did)
+    if not d:
+        raise HTTPException(404, "Document not found")
+    return {"id": d.id, "title": d.title, "body": d.body, "updated": iso(d.updated)}
+
+
+@app.get("/api/portal/files/{fid}")
+def portal_file(fid: int, request: Request, org: Organization = Depends(portal_org), u: User = Depends(signed_in), db=Depends(get_db)):
+    f = db.get(Attachment, fid)
+    if not f or not f.shared or portal.file_org(db, f) != org.id:
+        raise HTTPException(404, "File not found")
+    if u.role == "client":
+        audit(db, request, u, "download", "file", fid, org.id, f.name)
+        db.commit()
+    return _send_file(f)
+
+
+class PortalIn(BaseModel):
+    types: list[str]
+
+
+@app.get("/api/portal-settings")
+def get_portal_settings(u: User = Depends(admin), db=Depends(get_db)):
+    on = portal.shown_slugs(db)
+    return [{"slug": t.slug, "name": t.name, "icon": t.icon, "shown": t.slug in on, "fields": [f["label"] for f in portal.shown_fields(t)]}
+            for t in db.scalars(select(RecordType).order_by(RecordType.sort, RecordType.name))]
+
+
+@app.put("/api/portal-settings")
+def save_portal_settings(data: PortalIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    put_setting(db, "portal", {"types": data.types})
+    audit(db, request, u, "update", "portal", detail=", ".join(data.types))
     db.commit()
     return {"ok": True}
 

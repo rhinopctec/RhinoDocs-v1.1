@@ -4,7 +4,8 @@ const S = { me: null, types: [], orgs: [], brand: "RhinoDocs", version: "" };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const md = t => DOMPurify.sanitize(marked.parse(t || ""));
-const canEdit = () => S.me && S.me.role !== "viewer";
+const canEdit = () => S.me && ["admin", "editor"].includes(S.me.role);
+const isClient = () => S.me && S.me.role === "client";
 const isAdmin = () => S.me && S.me.role === "admin";
 const typeBy = slug => S.types.find(t => t.slug === slug);
 const fmt = d => d ? new Date(d.endsWith("Z") ? d : d + "Z").toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
@@ -110,12 +111,21 @@ document.addEventListener("keydown", e => {
 /* ---------- boot & auth */
 async function boot() {
   const st = await GET("/api/setup");
-  S.brand = st.brand; S.version = st.version; document.title = st.brand;
+  S.brand = st.brand; S.version = st.version; S.sso = st.sso; document.title = st.brand;
   if (st.needs_setup) return renderAuth("setup");
   try { S.me = await api("GET", "/api/auth/me"); } catch { S.me = null; }
-  if (!S.me) return renderAuth("login");
-  await refreshMeta(); renderShell(); route();
+  if (!S.me) {
+    const why = new URLSearchParams(location.search).get("sso"); if (why) history.replaceState(null, "", "/");
+    return renderAuth("login", why && (SSO_ERRORS[why] || SSO_ERRORS.failed));
+  }
+  if (!isClient()) await refreshMeta(); renderShell(); route();
 }
+const SSO_ERRORS = {
+  failed: "Single sign-on didn't work. Try again, or ask an administrator to check the audit log.", off: "Single sign-on is turned off.",
+  denied: "Sign-in was cancelled or refused by your provider.", expired: "That sign-in took too long. Try again.",
+  no_account: "There's no active account for you here. Ask an administrator to add you.", unverified: "Your provider hasn't verified your email address.",
+  linked: "This account is already linked to someone else. Ask an administrator to unlink it.",
+};
 async function refreshMeta() { [S.types, S.orgs] = await Promise.all([GET("/api/types"), GET("/api/orgs")]); }
 
 function renderAuth(mode, err) {
@@ -132,6 +142,7 @@ function renderAuth(mode, err) {
     <div class="f"><label>Email</label><input name="email" type="email" required autocomplete="username"></div>
     <div class="f"><label>Password</label><input name="password" type="password" ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} required>${setup ? `<div class="hint">At least 10 characters.</div>` : ""}</div>`}
     <button class="btn primary block">${setup ? "Create account" : "Sign in"}</button>
+    ${mode === "login" && S.sso ? `<div class="or">or</div><a class="btn block" href="/api/auth/sso/login">${ic("shield-check")}Sign in with ${esc(S.sso)}</a>` : ""}
     ${code ? `<p style="text-align:center"><a href="#" data-act="loginRestart">Use a different account</a></p>` : ""}</form></div></div>`;
   const f = $(".auth-form input"); if (f) f.focus();
 }
@@ -160,6 +171,7 @@ function renderShell() {
     <div class="main"><header class="top"><div class="search">${ic("search")}<input placeholder="Search hostnames, IPs, serials, documents…" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd><div class="results" hidden></div></div>
     <div class="top-right" id="topright"></div></header><main class="content" id="content"></main></div></div>`;
   renderNav(); renderTopRight();
+  if (isClient()) { $(".search").style.visibility = "hidden"; return; }
   const q = $(".search input"); let t;
   q.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => quickSearch(q.value), 160); });
   q.addEventListener("keydown", e => {
@@ -179,6 +191,7 @@ function renderNav() {
   const h = location.hash || "#/";
   const on = href => h === href || (href !== "#/" && h.startsWith(href + "/"));
   const L = (href, icon, label, count) => `<a href="${href}" class="${on(href) ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${count !== undefined ? `<span class="count">${count}</span>` : ""}</a>`;
+  if (isClient()) { $("#nav").innerHTML = `<a href="#/" class="${h === "#/profile" ? "" : "on"}">${ic("building-2")}<span>Documentation</span></a>` + L("#/profile", "user", "Account"); return; }
   $("#nav").innerHTML = L("#/", "layout-dashboard", "Dashboard") + L("#/orgs", "building-2", "Organizations", S.orgs.length) + L("#/kb", "book-open", "Knowledge Base") + L("#/vault", "key-round", "Passwords") +
     `<div class="sec">Asset types</div>` + S.types.map(t => L("#/all/" + t.slug, t.icon, t.name)).join("") +
     (isAdmin() ? `<div class="sec">Settings</div>` + L("#/admin", "settings", "Administration") : "") +
@@ -199,14 +212,14 @@ window.addEventListener("hashchange", () => { if (S.me) { closeModal(); hideResu
 async function route() {
   const p = (location.hash.replace(/^#\/?/, "") || "").split("/").map(decodeURIComponent);
   const c = $("#content"); c.innerHTML = "";
-  const R = {
-    "": pageDashboard, orgs: pageOrgs, org: () => pageOrg(+p[1], p[2] || "overview"), record: () => pageRecord(+p[1]),
+  const R = isClient() ? { "": () => pagePortal(S.me.org_id), portal: () => pagePortal(S.me.org_id, p[2], p[3]), profile: pageProfile } : {
+    portal: () => pagePortal(+p[1], p[2], p[3]), "": pageDashboard, orgs: pageOrgs, org: () => pageOrg(+p[1], p[2] || "overview"), record: () => pageRecord(+p[1]),
     kb: pageKB, doc: () => (p[2] === "edit" ? pageDocEdit(+p[1]) : pageDoc(+p[1])), newdoc: () => pageDocEdit(null, p[1]),
     vault: pageVault, password: () => pagePassword(+p[1]), all: () => pageAll(p[1]), search: () => pageSearch(p[1] || ""),
     admin: () => pageAdmin(p[1] || "users"), profile: pageProfile,
   };
   await safe(async () => {
-    c.innerHTML = await (R[p[0]] || pageDashboard)();
+    c.innerHTML = await (R[p[0]] || R[""])();
     c.querySelectorAll("[data-init]").forEach(el => INIT[el.dataset.init] && INIT[el.dataset.init](el));
     window.scrollTo(0, 0);
   });
@@ -268,15 +281,17 @@ A.delOrg = async el => {
 async function pageOrg(id, tab) {
   const o = await GET("/api/orgs/" + id);
   const tabs = [["overview", "Overview", "", "layout-dashboard"]].concat(S.types.map(t => [t.slug, t.name, o.counts[t.slug] || 0, t.icon]))
-    .concat([["passwords", "Passwords", o.counts.passwords, "key-round"], ["documents", "Documents", o.counts.documents, "file-text"]]);
+    .concat([["passwords", "Passwords", o.counts.passwords, "key-round"], ["documents", "Documents", o.counts.documents, "file-text"], ["files", "Files", o.counts.files, "folder"], ["diagram", "Network diagram", "", "router"]]);
   const head = pageHead({
     trail: [["Organizations", "#/orgs"], [o.org_type]], title: esc(o.name), icon: "building-2", extra: `<span style="font-size:13.5px;font-weight:500;margin-left:4px">${score(o.health.score)}</span>`,
-    actions: (canEdit() ? btn("Edit", "editOrg", `data-id="${id}"`, "", "pencil") : "") + lbtn("Export handbook", `/api/orgs/${id}/export.md`, "", "download", "download") +
+    actions: (canEdit() ? btn("Edit", "editOrg", `data-id="${id}"`, "", "pencil") : "") + lbtn("Preview portal", `#/portal/${id}`, "", "eye") + lbtn("Export handbook", `/api/orgs/${id}/export.md`, "", "download", "download") +
       (isAdmin() ? btn("Delete", "delOrg", `data-id="${id}" data-name="${esc(o.name)}"`, "danger", "trash-2") : "")
   }) + `<div class="tabs">${tabs.map(([k, l, n, i]) => `<a href="#/org/${id}/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${esc(l)}${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`).join("")}</div>`;
   if (tab === "overview") return head + orgOverview(o);
   if (tab === "passwords") return head + await passwordsTable(id);
   if (tab === "documents") return head + await docsList(id);
+  if (tab === "files") return head + await orgFiles(id);
+  if (tab === "diagram") return head + await orgDiagram(id);
   return head + await recordsTable(tab, id);
 }
 function orgOverview(o) {
@@ -373,7 +388,7 @@ async function pageRecord(id) {
     actions: (canEdit() ? btn("Edit", "editRecord", `data-id="${id}"`, "", "pencil") : "") + btn("Print", "print", "", "", "printer") + (canEdit() ? btn("Delete", "delRecord", `data-id="${id}"`, "danger", "trash-2") : "")
   }) + `<div class="grid side-panel">${card("Details", `<div class="fields">${t.fields.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, r.data[f.key], refs)}</div>`).join("")}
    <div class="k">Tags</div><div>${r.tags ? r.tags.split(",").map(x => `<span class="badge">${esc(x.trim())}</span>`).join(" ") : '<span class="empty-v">—</span>'}</div></div>`, { flush: true })}
-  <div>${servicesCard(r)}${await relationsCard("record", id)}</div></div>`;
+  <div>${servicesCard(r)}${await filesCard("record", id)}${await relationsCard("record", id)}</div></div>`;
 }
 
 function servicesCard(r) {
@@ -483,7 +498,7 @@ async function docsList(orgId) {
   const docs = await GET(orgId ? `/api/documents?org_id=${orgId}` : `/api/documents?scope=global`);
   const folders = {}; docs.forEach(d => (folders[d.folder] = folders[d.folder] || []).push(d));
   return `<div class="toolbar"><input placeholder="Filter documents" data-init="filter">${canEdit() ? lbtn("New document", `#/newdoc/${orgId || "kb"}`, "primary", "file-plus") : ""}</div>` +
-    (docs.length ? `<div class="grid">${Object.keys(folders).sort().map(f => card(`<span class="cell-ic">${ic("folder")}${esc(f)}</span>`, `<table class="filterable">${folders[f].map(d => `<tr class="click" data-href="#/doc/${d.id}"><td><b>${esc(d.title)}</b> ${d.tags ? d.tags.split(",").map(t => `<span class="badge">${esc(t.trim())}</span>`).join(" ") : ""}</td><td class="muted small nowrap" style="width:240px">Updated ${ago(d.updated)} by ${esc(d.updated_by.split("@")[0])}</td><td class="num" style="width:120px">${d.stale ? '<span class="badge warn">Review due</span>' : ""}</td></tr>`).join("")}</table>`, { flush: true, meta: `${folders[f].length}` })).join("")}</div>`
+    (docs.length ? `<div class="grid">${Object.keys(folders).sort().map(f => card(`<span class="cell-ic">${ic("folder")}${esc(f)}</span>`, `<table class="filterable">${folders[f].map(d => `<tr class="click" data-href="#/doc/${d.id}"><td><b>${esc(d.title)}</b> ${d.tags ? d.tags.split(",").map(t => `<span class="badge">${esc(t.trim())}</span>`).join(" ") : ""}</td><td class="muted small nowrap" style="width:240px">Updated ${ago(d.updated)} by ${esc(d.updated_by.split("@")[0])}</td><td class="num nowrap" style="width:150px">${d.shared ? '<span class="badge ok">Shared</span> ' : ""}${d.stale ? '<span class="badge warn">Review due</span>' : ""}</td></tr>`).join("")}</table>`, { flush: true, meta: `${folders[f].length}` })).join("")}</div>`
       : card("", empty("No documents yet. Templates are available for network overviews, onboarding, offboarding, backups, IR contacts, runbooks and SOPs.", "file-text")));
 }
 async function pageKB() { return pageHead({ title: "Knowledge Base", icon: "book-open", sub: "Internal standards, procedures and how-tos shared across all organizations" }) + await docsList(null); }
@@ -491,10 +506,10 @@ async function pageDoc(id) {
   const d = await GET("/api/documents/" + id);
   const trail = d.org_id ? [[d.org_name, "#/org/" + d.org_id], ["Documents", `#/org/${d.org_id}/documents`], [d.folder]] : [["Knowledge Base", "#/kb"], [d.folder]];
   return pageHead({
-    trail, title: esc(d.title), extra: d.stale ? ` <span class="badge warn">Review due</span>` : "", sub: `Updated ${fmt(d.updated)} by ${esc(d.updated_by)} · Last reviewed ${fmtD(d.reviewed)}`,
-    actions: (canEdit() ? lbtn("Edit", `#/doc/${id}/edit`, "", "pencil") + btn("Mark reviewed", "reviewed", `data-id="${id}"`, "", "check") : "") + btn("History", "versions", `data-id="${id}"`, "", "history") + btn("Print", "print", "", "", "printer") +
+    trail, title: esc(d.title), extra: (d.shared ? ` <span class="badge ok">Shared</span>` : "") + (d.stale ? ` <span class="badge warn">Review due</span>` : ""), sub: `Updated ${fmt(d.updated)} by ${esc(d.updated_by)} · Last reviewed ${fmtD(d.reviewed)}`,
+    actions: (canEdit() ? lbtn("Edit", `#/doc/${id}/edit`, "", "pencil") + btn("Mark reviewed", "reviewed", `data-id="${id}"`, "", "check") + (d.org_id ? btn(d.shared ? "Stop sharing" : "Share with client", "shareDoc", `data-id="${id}" data-on="${d.shared ? "" : 1}"`, "", d.shared ? "eye-off" : "eye") : "") : "") + btn("History", "versions", `data-id="${id}"`, "", "history") + btn("Print", "print", "", "", "printer") +
       (canEdit() ? btn("Delete", "delDoc", `data-id="${id}" data-org="${d.org_id || ""}"`, "danger", "trash-2") : "")
-  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px">${md(d.body) || '<span class="muted">This document is empty.</span>'}</div></div>${await relationsCard("document", id)}</div>`;
+  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px">${md(d.body) || '<span class="muted">This document is empty.</span>'}</div></div><div>${await filesCard("document", id, !!d.org_id)}${await relationsCard("document", id)}</div></div>`;
 }
 async function pageDocEdit(id, orgKey) {
   const d = id ? await GET("/api/documents/" + id) : { title: "", folder: "General", body: "", tags: "", review_days: 0, org_id: orgKey === "kb" ? null : +orgKey };
@@ -539,14 +554,14 @@ async function pageSearch(q) {
 /* ---------- profile */
 const keysTable = keys => keys.length ? `<table><tr><th>Name</th><th>Key</th><th>Last used</th><th></th></tr>${keys.map(k => `<tr><td class="strong">${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td class="muted small">${k.last_used ? ago(k.last_used) : "Never"}</td><td class="num"><a class="btn sm danger" data-act="delKey" data-id="${k.id}">Revoke</a></td></tr>`).join("")}</table>` : empty("No API keys.", "key-square");
 async function pageProfile() {
-  const keys = await GET("/api/apikeys");
+  const keys = isClient() ? [] : await GET("/api/apikeys");
   return pageHead({ title: "Account", sub: `${esc(S.me.email)} · ${esc(S.me.role)}` }) + `<div class="grid g2">
   ${card("Change password", `<form data-form="chpw"><div class="f"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div><div class="f"><label>New password</label><input type="password" name="new" minlength="10" required autocomplete="new-password"><div class="hint">At least 10 characters.</div></div><button class="btn primary">Update password</button></form>`)}
   ${card("Authenticator app", S.me.authenticator
     ? `<p class="muted" style="margin-top:0">You need a code from your authenticator app each time you sign in.</p><div class="row">${btn("New recovery codes", "totpCodes")}${btn("Turn off", "totpOff", "", "danger")}</div>`
     : `<p class="muted" style="margin-top:0">Ask for a 6-digit code as well as your password when you sign in. Works with Microsoft Authenticator, Google Authenticator, Authy, 1Password and similar apps.</p>${btn("Set up authenticator", "totpStart", "", "primary", "smartphone")}`,
     { actions: S.me.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>' })}
-  ${card("API keys", `<p class="muted" style="margin:0 16px 12px">For scripts and automation. Send the key in the <code>X-API-Key</code> header. <a href="/api/docs" target="_blank" rel="noopener">API reference</a></p>${keysTable(keys)}
+  ${isClient() ? "" : card("API keys", `<p class="muted" style="margin:0 16px 12px">For scripts and automation. Send the key in the <code>X-API-Key</code> header. <a href="/api/docs" target="_blank" rel="noopener">API reference</a></p>${keysTable(keys)}
    ${canEdit() ? `<form data-form="newKey" class="row" style="padding:12px 16px;border-top:1px solid var(--line);flex-wrap:nowrap"><input name="name" placeholder="Key name, e.g. n8n" required><button class="btn">Create key</button></form>` : ""}`, { flush: true })}</div>`;
 }
 F.chpw = async (f, d) => { await POST("/api/auth/password", d); toast("Password updated"); f.reset(); };
@@ -579,12 +594,12 @@ A.delKey = async el => { if (!confirm("Revoke this API key? Anything using it wi
 
 /* ---------- administration */
 async function pageAdmin(tab) {
-  const tabs = [["users", "Users", "users"], ["types", "Asset types", "puzzle"], ["integrations", "Integrations", "plug"], ["alerts", "Alerts", "mail"], ["apikeys", "API keys", "key-square"], ["audit", "Audit log", "scroll-text"], ["backup", "Backup", "database"]];
+  const tabs = [["users", "Users", "users"], ["types", "Asset types", "puzzle"], ["integrations", "Integrations", "plug"], ["alerts", "Alerts", "mail"], ["access", "Sign-in and portal", "shield-check"], ["apikeys", "API keys", "key-square"], ["audit", "Audit log", "scroll-text"], ["backup", "Backup", "database"]];
   let body = "";
   if (tab === "users") {
     const users = await GET("/api/users");
-    body = `<div class="toolbar"><span class="muted small">Admins manage everything. Editors create and edit and can view passwords. Viewers have read-only access and cannot view passwords.</span>${btn("Add user", "userForm", "", "primary", "plus")}</div>` +
-      card("", `<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(u.role[0].toUpperCase() + u.role.slice(1))}</td><td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Disabled</span>'}</td><td>${u.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>'}</td><td class="muted small">${u.last_login ? ago(u.last_login) : "Never"}</td><td class="num nowrap">${u.authenticator && u.id !== S.me.id ? btn("Reset authenticator", "totpReset", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}<a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>Edit</a></td></tr>`).join("")}</table>`, { flush: true });
+    body = `<div class="toolbar"><span class="muted small">Admins manage everything. Editors create and edit and can view passwords. Viewers have read-only access and cannot view passwords. Clients see only their own organization, in the client portal.</span>${btn("Add user", "userForm", "", "primary", "plus")}</div>` +
+      card("", `<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(u.role[0].toUpperCase() + u.role.slice(1))}${u.role === "client" ? `<div class="small muted">${esc((S.orgs.find(o => o.id === u.org_id) || { name: "No organization" }).name)}</div>` : ""}</td><td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Disabled</span>'}</td><td>${u.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>'}</td><td class="muted small">${u.last_login ? ago(u.last_login) : "Never"}</td><td class="num nowrap">${u.authenticator && u.id !== S.me.id ? btn("Reset authenticator", "totpReset", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}${u.sso ? btn("Unlink SSO", "ssoUnlink", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}<a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>Edit</a></td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "types") {
     body = `<div class="toolbar"><span class="muted small">Built-in types update with RhinoDocs. Add custom types for anything else, such as printers, cameras, Microsoft 365 tenants or OT devices.</span>${btn("Add custom type", "typeForm", "", "primary", "plus")}</div>` +
       card("", `<table><tr><th>Type</th><th>Fields</th><th>Source</th><th></th></tr>${S.types.map(t => `<tr><td><span class="cell-ic">${ic(t.icon)}<b>${esc(t.name)}</b></span></td><td class="small">${t.fields.map(f => esc(f.label)).join(", ")}</td><td>${t.builtin ? '<span class="badge">Built-in</span>' : '<span class="badge ok">Custom</span>'}</td><td class="num nowrap">${t.builtin ? "" : btn("Edit", "typeForm", `data-id="${t.id}"`, "sm") + " " + btn("Delete", "delType", `data-id="${t.id}"`, "sm danger")}</td></tr>`).join("")}</table>`, { flush: true });
@@ -609,17 +624,19 @@ Invoke-RestMethod -Method Post -Uri "https://docs.example.com/api/records" -Head
     pollRunning();
   } else if (tab === "alerts") {
     body = alertsPage(await GET("/api/alerts"));
+  } else if (tab === "access") {
+    body = await accessPage();
   } else if (tab === "apikeys") {
     body = card("All API keys", keysTable(await GET("/api/apikeys")), { flush: true, meta: "Users create their own keys under Account" });
   } else if (tab === "audit") {
     const log = await GET("/api/audit?limit=500");
-    const tone = a => ({ reveal: "warn", login_failed: "bad", sync_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
+    const tone = a => ({ reveal: "warn", login_failed: "bad", sso_failed: "bad", share: "warn", sync_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
     body = `<div class="toolbar"><input placeholder="Filter audit log" data-init="filter"><span class="muted small">Latest 500 events. Source IP comes from Cloudflare when proxied.</span></div>` +
       card("", `<table class="filterable"><tr><th>Time</th><th>User</th><th>Event</th><th>Object</th><th>Detail</th><th>Source IP</th></tr>${log.map(a => `<tr class="click"><td class="muted small nowrap">${fmt(a.ts)}</td><td>${esc(a.user)}</td><td><span class="badge ${tone(a.action)}">${esc(a.action.replace("_", " "))}</span></td><td class="small">${esc(a.kind)}${a.obj_id ? " #" + a.obj_id : ""}</td><td>${esc(a.detail)}</td><td class="mono small">${esc(a.ip)}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "backup") {
-    body = `<div class="grid g2">${card("Export", `<p class="muted" style="margin-top:0">Downloads organizations, asset types, records, documents and relationships as JSON. Passwords are not included.</p>${lbtn("Download export", "/api/backup", "primary", "download", "download")}
+    body = `<div class="grid g2">${card("Export", `<p class="muted" style="margin-top:0">Downloads organizations, asset types, records, documents and relationships as JSON. Passwords and attached files are not included.</p>${lbtn("Download export", "/api/backup", "primary", "download", "download")}
     <p class="small muted" style="margin-bottom:0">An export that includes decrypted passwords is available at <code>/api/backup?include_secrets=true</code>. Store that file as carefully as the passwords themselves.</p>`)}
-    ${card("Scheduled backups", `<p class="muted" style="margin-top:0">The database is stored in the <code>rhinodocs_data</code> volume. Run this nightly from cron and copy <code>/data/backups</code> offsite:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px">docker compose exec -T rhinodocs python -m app.backup</pre><p class="small muted" style="margin-bottom:0">Keep the vault key (<code>RHINODOCS_SECRET_KEY</code>) separately. Passwords in a backup can't be decrypted without it.</p>`)}</div>`;
+    ${card("Scheduled backups", `<p class="muted" style="margin-top:0">The database and attached files are stored in the <code>rhinodocs_data</code> volume. Run this nightly from cron and copy <code>/data/backups</code> offsite:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px">docker compose exec -T rhinodocs python -m app.backup</pre><p class="small muted" style="margin-bottom:0">Keep the vault key (<code>RHINODOCS_SECRET_KEY</code>) separately. Passwords in a backup can't be decrypted without it.</p>`)}</div>`;
   }
   return pageHead({ title: "Administration", icon: "settings" }) + `<div class="tabs">${tabs.map(([k, l, i]) => `<a href="#/admin/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${l}</a>`).join("")}</div>${body}`;
 }
@@ -627,11 +644,13 @@ A.userForm = el => {
   const u = el.dataset.u ? JSON.parse(el.dataset.u) : { role: "editor", active: true };
   formModal(u.id ? "Edit user" : "Add user", "saveUser", `<input type="hidden" name="id" value="${u.id || ""}">
   <div class="formgrid"><div class="f"><label>Full name</label><input name="name" value="${esc(u.name)}"></div><div class="f"><label>Email</label><input name="email" type="email" required value="${esc(u.email)}" ${u.id ? "readonly" : ""}></div>
-  <div class="f"><label>Role</label><select name="role">${[["admin", "Admin"], ["editor", "Editor"], ["viewer", "Viewer"]].map(([v, l]) => `<option value="${v}" ${v === u.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-  <div class="f"><label>${u.id ? "New password" : "Password"}</label><input name="password" type="password" autocomplete="new-password" ${u.id ? 'placeholder="Leave blank to keep current"' : 'required minlength="10"'}></div></div>
+  <div class="f"><label>Role</label><select name="role" id="user-role">${[["admin", "Admin"], ["editor", "Editor"], ["viewer", "Viewer"], ["client", "Client (portal only)"]].map(([v, l]) => `<option value="${v}" ${v === u.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="f"><label>${u.id ? "New password" : "Password"}</label><input name="password" type="password" autocomplete="new-password" ${u.id ? 'placeholder="Leave blank to keep current"' : 'required minlength="10"'}></div>
+  <div class="f" id="user-org"><label>Organization they can see</label><select name="org_id"><option value="">Select…</option>${S.orgs.map(o => `<option value="${o.id}" ${o.id === u.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div></div>
   <label class="check"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Account active</label>`, { submit: u.id ? "Save changes" : "Add user" });
+  INIT.userRole($("#user-role"));
 };
-F.saveUser = async (f, d) => { const id = d.id; delete d.id; if (!d.password) d.password = null; id ? await PUT("/api/users/" + id, d) : await POST("/api/users", d); closeModal(); toast(id ? "User updated" : "User added"); route(); };
+F.saveUser = async (f, d) => { const id = d.id; delete d.id; if (!d.password) d.password = null; d.org_id = d.role === "client" ? +d.org_id : null; id ? await PUT("/api/users/" + id, d) : await POST("/api/users", d); closeModal(); toast(id ? "User updated" : "User added"); route(); };
 A.sync = async el => {
   const k = el.dataset.k, out = $("#sync-" + k); out.innerHTML = `<span class="muted small">Syncing…</span>`;
   try { const r = await POST(`/api/integrations/${k}/sync`, { create_orgs: $("#co-" + k).checked }); out.innerHTML = `<span class="badge ok">${r.created} created, ${r.updated} updated, ${r.skipped} skipped</span>`; await refreshMeta(); renderNav(); }
@@ -742,5 +761,162 @@ F.saveType = async (f, d) => {
   closeModal(); await refreshMeta(); renderNav(); toast("Asset type saved"); route();
 };
 A.delType = async el => { if (!confirm("Delete this asset type?")) return; await DEL("/api/types/" + el.dataset.id); await refreshMeta(); renderNav(); toast("Asset type deleted"); route(); };
+
+/* ---------- files */
+const fileSize = n => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
+const isImg = f => f.mime.startsWith("image/");
+const thumbs = (files, href) => files.some(isImg) ? `<div class="thumbs">${files.filter(isImg).map(f => `<a href="${href(f)}" target="_blank" rel="noopener" title="${esc(f.name)}"><img loading="lazy" src="${href(f)}" alt="${esc(f.name)}"></a>`).join("")}</div>` : "";
+const fileHref = f => "/api/files/" + f.id;
+function fileRows(files, withParent) {
+  const share = !withParent || withParent === "org";
+  return `<table class="files">${files.map(f => `<tr><td style="word-break:break-word"><a href="${fileHref(f)}" target="_blank" rel="noopener"><b>${esc(f.name)}</b></a><div class="small muted">${fileSize(f.size)} · ${fmtD(f.created)} by ${esc(f.created_by.split("@")[0])}${withParent && f.parent ? ` · on <a href="${hrefFor(f.parent.kind, f.parent.id)}">${esc(f.parent.label)}</a>` : ""}</div></td>
+  <td class="num nowrap">${f.shared ? '<span class="badge ok">Shared</span> ' : ""}${canEdit() ? (share ? `<a class="icon-link" data-act="shareFile" data-id="${f.id}" data-on="${f.shared ? "" : 1}" title="${f.shared ? "Hide from the client portal" : "Show in the client portal"}">${ic(f.shared ? "eye-off" : "eye", "sm")}</a>` : "") + `<a class="icon-link" data-act="delFile" data-id="${f.id}" data-name="${esc(f.name)}" title="Delete">${ic("trash-2", "sm")}</a>` : ""}</td></tr>`).join("")}</table>`;
+}
+const uploadBtn = (kind, id, cls = "sm") => canEdit() ? btn("Add files", "pickFiles", "", cls, "plus") + `<input type="file" multiple hidden data-upload data-kind="${kind}" data-id="${id}">` : "";
+async function filesCard(kind, id, canShare = true) {
+  const files = await GET(`/api/files?kind=${kind}&obj_id=${id}`);
+  return card("Files", files.length ? thumbs(files, fileHref) + fileRows(files, canShare ? "" : "kb") : empty("No files. Add diagrams, PDFs or photos.", "folder"), { flush: true, actions: uploadBtn(kind, id) }) + '<div style="height:16px"></div>';
+}
+async function orgFiles(id) {
+  const files = await GET(`/api/orgs/${id}/files`);
+  return `<div class="toolbar"><span class="muted small">Includes files on this organization's assets and documents. Clients see only files marked Shared.</span><span>${uploadBtn("org", id, "primary")}</span></div>` +
+    card("", files.length ? thumbs(files, fileHref) + fileRows(files, "org") : empty("No files yet. Add diagrams, PDFs or photos of racks.", "folder"), { flush: true });
+}
+A.pickFiles = el => el.nextElementSibling.click();
+document.addEventListener("change", e => { if (e.target.matches("[data-upload]")) safe(() => uploadFiles(e.target)); });
+async function uploadFiles(el) {
+  const { kind, id } = el.dataset, files = [...el.files]; let done = 0;
+  for (const f of files) {
+    toast(`Uploading ${f.name}…`);
+    try {
+      const r = await fetch(`/api/files?kind=${kind}&obj_id=${id}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "X-RhinoDocs": "1", "Content-Type": "application/octet-stream" }, credentials: "same-origin", body: f });
+      if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(typeof e.detail === "string" ? e.detail : `Upload failed (${r.status})`); }
+      done++;
+    } catch (e) { toast(`${f.name}: ${e.message}`, true); }
+  }
+  if (done) { toast(done === 1 ? "File added" : `${done} files added`); route(); }
+}
+A.shareFile = async el => { await PUT(`/api/files/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? "Shown in the client portal" : "Hidden from the client portal"); route(); };
+A.delFile = async el => { if (!confirm(`Delete ${el.dataset.name} permanently?`)) return; await DEL("/api/files/" + el.dataset.id); toast("File deleted"); route(); };
+A.shareDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? "Shown in the client portal" : "Hidden from the client portal"); route(); };
+
+/* ---------- network diagram */
+const RANK = { Firewall: 2, Router: 2, Switch: 3, "Access Point": 4, Server: 5, Hypervisor: 5, "NAS / SAN": 5, "Virtual Machine": 6, UPS: 8, Workstation: 8, Laptop: 8, Printer: 8, Phone: 8, Other: 8 };
+const rankOf = n => n.type === "internet" ? 1 : n.type === "network" ? 4 : n.type === "configuration" ? RANK[n.kind] || 8 : n.type === "application" ? 7 : 9;
+function diagramSvg(g, link) {
+  const W = 176, H = 50, GX = 22, GY = 62, STEP = H + 12, TALL = 8, near = new Map(g.nodes.map(n => [n.id, []]));
+  g.edges.forEach(e => { near.get(e.a).push([e.b, e.note]); near.get(e.b).push([e.a, e.note]); });
+  const linked = g.nodes.filter(n => near.get(n.id).length).sort((a, b) => rankOf(a) - rankOf(b)), loose = g.nodes.filter(n => !near.get(n.id).length);
+  if (!linked.length) return { svg: "", loose };
+  // Build a tree from the internet down, so lines only run between neighbouring levels
+  const by = new Map(linked.map(n => [n.id, { ...n, kids: [], note: "" }])), seen = new Set(), roots = [], key = (a, b) => a < b ? a + "-" + b : b + "-" + a, tree = new Set();
+  const grow = start => { const todo = [...start]; while (todo.length) { const n = todo.shift(); near.get(n.id).map(([i, note]) => [by.get(i), note]).sort((a, b) => rankOf(a[0]) - rankOf(b[0])).forEach(([k, note]) => { if (seen.has(k.id)) return; seen.add(k.id); Object.assign(k, { depth: n.depth + 1, note }); n.kids.push(k); tree.add(key(n.id, k.id)); todo.push(k); }); } };
+  const root = n => { n.depth = 0; seen.add(n.id); roots.push(n); return n; };
+  grow(linked.filter(n => n.type === "internet").map(n => root(by.get(n.id))));
+  linked.forEach(n => { if (!seen.has(n.id)) grow([root(by.get(n.id))]); });
+  const extra = g.edges.filter(e => !tree.has(key(e.a, e.b))), busy = new Set(extra.flatMap(e => [e.a, e.b]));
+  // Place each item above its children. Long lists of single devices are stacked in columns.
+  const top = d => 20 + d * (H + GY), lines = []; let bottom = 0;
+  const place = (n, x) => {
+    const single = n.kids.filter(k => !k.kids.length && !busy.has(k.id)), stack = single.length > 4 ? single : [], rest = n.kids.filter(k => !stack.includes(k)), y = top(n.depth), kidY = top(n.depth + 1); let w = 0;
+    rest.forEach(k => { w += place(k, x + w) + GX; });
+    const cols = Math.ceil(stack.length / TALL), from = x + w;
+    stack.forEach((k, i) => { const c = Math.floor(i / TALL); k.x = from + c * (W + 16 + GX) + 16; k.y = kidY + (i % TALL) * STEP; k.stacked = true; bottom = Math.max(bottom, k.y + H); });
+    w += cols * (W + 16 + GX);
+    const total = Math.max(W, w - GX), mids = [...rest.map(k => k.x + W / 2), ...Array.from({ length: cols }, (_, c) => from + c * (W + 16 + GX) + 6)];
+    n.x = mids.length ? Math.max(x, Math.min(x + total - W, (Math.min(...mids) + Math.max(...mids)) / 2 - W / 2)) : x; n.y = y; bottom = Math.max(bottom, y + H);
+    const px = n.x + W / 2, bar = y + H + 26;
+    rest.forEach(k => lines.push(`<path d="M${px} ${y + H}V${bar}H${k.x + W / 2}V${kidY}"/>`));
+    stack.forEach(k => lines.push(`<path d="M${px} ${y + H}V${bar}H${k.x - 10}V${k.y + H / 2}H${k.x}"/>`));
+    return total;
+  };
+  let width = 20; roots.forEach(r => { width += place(r, width) + GX * 2; }); width += 20 - GX * 2;
+  const cut = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
+  extra.forEach((e, i) => { let [a, b] = [by.get(e.a), by.get(e.b)]; if (a.y > b.y) [a, b] = [b, a]; const off = 10 + i % 3 * 5, ax = a.x + W / 2 + 12 + i % 3 * 8, bx = b.x + W / 2 - 12 - i % 3 * 8; lines.push(`<path class="extra" d="M${ax} ${a.y + H}v${off}H${bx}V${a.y === b.y ? b.y + H : b.y}"><title>${esc(e.note)}</title></path>`); });
+  const KIND = { Firewall: "shield", Router: "router", Switch: "router", "Access Point": "wifi", "NAS / SAN": "hard-drive", Workstation: "monitor", Laptop: "laptop", Printer: "printer", Phone: "phone" };
+  const boxes = [...by.values()].map(n => {
+    const sub = [n.sub || n.kind, n.stacked && n.note].filter(Boolean).join(" · ");
+    return (n.note && !n.stacked ? `<text class="note" x="${n.x + W / 2}" y="${n.y - 14}">${esc(cut(n.note, 26))}</text>` : "") +
+      `<a href="${link(n)}"><g class="node ${n.state}" transform="translate(${n.x} ${n.y})"><title>${esc([n.name, n.kind, n.sub, n.note].filter(Boolean).join(" · "))}</title><rect width="${W}" height="${H}" rx="8"/><svg class="ic" x="12" y="17" width="16" height="16"><use href="/static/icons.svg#i-${KIND[n.kind] || (ICONS.has(n.icon) ? n.icon : "box")}"/></svg><text x="38" y="21" class="nm">${esc(cut(n.name, 18))}</text><text x="38" y="37" class="sb">${esc(cut(sub, 22))}</text>${["ok", "warn", "bad"].includes(n.state) ? `<circle cx="${W - 12}" cy="12" r="4"/>` : ""}</g></a>`; }).join("");
+  return { svg: `<div class="diagram"><svg viewBox="0 0 ${width} ${bottom + 20}" width="${width}" height="${bottom + 20}" role="img" aria-label="Network diagram"><g class="edges">${lines.join("")}</g>${boxes}</svg></div>`, loose };
+}
+function diagramView(g, link, head = "") {
+  const { svg, loose } = diagramSvg(g, link);
+  return head + card("", svg || empty("Nothing is connected yet. Link items to draw the diagram.", "network"), { flush: true }) +
+    (loose.length ? `<div style="height:16px"></div>${card("Not connected", `<div class="chips">${loose.map(n => `<a class="badge" href="${link(n)}">${esc(n.name)}</a>`).join("")}</div>`, { meta: `${loose.length}` })}` : "");
+}
+async function orgDiagram(id) {
+  const g = await GET(`/api/orgs/${id}/diagram`); S.diagram = g;
+  return diagramView(g, n => "#/record/" + n.id, `<div class="toolbar"><span class="muted small">Drawn from the links between items. Dashed lines are extra links, and the dot shows monitoring status.</span><span class="row">${btn("Print", "print", "", "", "printer")}${canEdit() && g.nodes.length > 1 ? btn("Connect items", "connectItems", "", "primary", "plus") : ""}</span></div>`);
+}
+A.connectItems = () => {
+  const opts = `<option value="">Select…</option>${S.diagram.nodes.map(n => `<option value="${n.id}">${esc(n.name)} (${esc(n.kind)})</option>`).join("")}`;
+  formModal("Connect items", "connectItems", `<div class="formgrid"><div class="f"><label>Item</label><select name="a" required>${opts}</select></div><div class="f"><label>Connects to</label><select name="b" required>${opts}</select></div></div>
+  <div class="f"><label>Label <span class="faint">(optional)</span></label><input name="note" maxlength="300" placeholder="e.g. port 24, uplink, runs on"></div>`, { submit: "Connect" });
+};
+F.connectItems = async (f, d) => {
+  if (d.a === d.b) return toast("Choose two different items.", true);
+  if (S.diagram.edges.some(e => (e.a === +d.a && e.b === +d.b) || (e.a === +d.b && e.b === +d.a))) return toast("These items are already connected.", true);
+  await POST("/api/relations", { a_kind: "record", a_id: +d.a, b_kind: "record", b_id: +d.b, note: d.note }); closeModal(); toast("Items connected"); route();
+};
+
+/* ---------- client portal */
+async function pagePortal(oid, tab = "overview", item) {
+  if (!oid) return pageHead({ title: "Client portal" }) + card("", empty("Your account isn't linked to an organization yet. Ask your IT provider.", "building-2"));
+  const q = isClient() ? "" : "?org_id=" + oid, d = await GET("/api/portal" + q), base = `#/portal/${oid}/`;
+  const href = f => `/api/portal/files/${f.id}${q}`, recHref = r => base + "item/" + r.id;
+  const types = d.types.map(t => ({ ...t, rows: d.records.filter(r => r.type === t.slug) })).filter(t => t.rows.length);
+  const rec = tab === "item" && d.records.find(r => r.id === +item), on = rec ? rec.type : tab === "doc" ? "documents" : tab;
+  const tabs = [["overview", "Overview", "", "layout-dashboard"], ...types.map(t => [t.slug, t.name, t.rows.length, t.icon]), ["documents", "Documents", d.documents.length, "file-text"], ["files", "Files", d.files.length, "folder"], ["diagram", "Network diagram", "", "router"]];
+  const head = (isClient() ? "" : `<div class="callout">${ic("eye")}<div>This is what ${esc(d.org.name)} sees in the client portal. <a href="#/org/${oid}">Back to the organization</a></div></div>`) +
+    pageHead({ title: esc(d.org.name), icon: "building-2", sub: "IT documentation" }) + `<div class="tabs">${tabs.map(([k, l, n, i]) => `<a href="${base}${k}" class="${on === k ? "on" : ""}">${ic(i, "sm")}${esc(l)}${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`).join("")}</div>`;
+  const files = list => list.length ? thumbs(list, href) + `<table>${list.map(f => `<tr><td><a href="${href(f)}" target="_blank" rel="noopener"><b>${esc(f.name)}</b></a></td><td class="num muted small nowrap">${fileSize(f.size)} · ${fmtD(f.created)}</td></tr>`).join("")}</table>` : "";
+  const its = (kind, id) => { const l = d.files.filter(f => f.kind === kind && f.obj_id === id); return l.length ? '<div style="height:16px"></div>' + card("Files", files(l), { flush: true }) : ""; };
+  const docs = d.documents.length ? `<table>${d.documents.map(x => `<tr class="click" data-href="${base}doc/${x.id}"><td><span class="cell-ic">${ic("file-text")}<b>${esc(x.title)}</b></span></td><td class="num muted small">Updated ${fmtD(x.updated)}</td></tr>`).join("")}</table>` : empty("No documents have been shared with you yet.", "file-text");
+  if (rec) {
+    const t = d.types.find(x => x.slug === rec.type), shown = t.fields.filter(f => rec.data[f.key] !== undefined);
+    return head + card(esc(rec.name), shown.length ? `<div class="fields">${shown.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, rec.data[f.key], {})}</div>`).join("")}</div>` : empty("No details recorded."), { flush: true, actions: btn("Print", "print", "", "sm", "printer") }) + its("record", rec.id);
+  }
+  if (tab === "doc") {
+    const x = await GET(`/api/portal/documents/${+item}${q}`);
+    return head + card(esc(x.title), `<div class="md-body" style="padding:8px 12px">${md(x.body)}</div>`, { meta: `Updated ${fmtD(x.updated)}`, actions: btn("Print", "print", "", "sm", "printer") }) + its("document", x.id);
+  }
+  if (tab === "documents") return head + card("", docs, { flush: true });
+  if (tab === "files") return head + card("", files(d.files) || empty("No files have been shared with you yet.", "folder"), { flush: true });
+  if (tab === "diagram") return head + diagramView(await GET("/api/portal/diagram" + q), recHref);
+  const t = types.find(x => x.slug === tab);
+  if (t) {
+    const cols = t.fields.filter(f => f.list).slice(0, 6);
+    return head + `<div class="toolbar"><input placeholder="Filter ${esc(t.name.toLowerCase())}" data-init="filter"></div>` + card("", `<table class="filterable"><tr><th>Name</th>${cols.map(f => `<th>${esc(f.label)}</th>`).join("")}</tr>${t.rows.map(r => `<tr class="click" data-href="${recHref(r)}"><td><b>${esc(r.name)}</b></td>${cols.map(f => `<td>${cell(f, r.data[f.key], {})}</td>`).join("")}</tr>`).join("")}</table>`, { flush: true });
+  }
+  return head + (types.length ? `<div class="stats">${types.map(x => `<a class="stat" href="${base}${x.slug}"><div class="l">${ic(x.icon, "sm")}${esc(x.name)}</div><div class="n">${x.rows.length}</div></a>`).join("")}</div>` : "") +
+    `<div class="grid g2">${card("Documents", docs, { flush: true })}${card("Files", files(d.files) || empty("No files have been shared with you yet.", "folder"), { flush: true })}</div>`;
+}
+
+/* ---------- sign-in and portal settings */
+async function accessPage() {
+  const [s, types] = await Promise.all([GET("/api/sso"), GET("/api/portal-settings")]), url = s.app_url || location.origin;
+  return `<div class="grid g2">${card("Single sign-on", `<form data-form="sso"><p class="muted" style="margin-top:0">Sign in with Microsoft Entra ID, Keycloak or another OpenID Connect provider. Passwords keep working too.</p>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" name="enabled" ${s.enabled ? "checked" : ""}> <b>Allow single sign-on</b></label>
+    <div class="formgrid"><div class="f wide"><label>Issuer address</label><input name="issuer" value="${esc(s.issuer)}" spellcheck="false" placeholder="https://login.microsoftonline.com/<tenant-id>/v2.0"><div class="hint">For Keycloak: https://keycloak.example.com/realms/your-realm</div></div>
+    <div class="f"><label>Client ID</label><input name="client_id" value="${esc(s.client_id)}" autocomplete="off" spellcheck="false"></div>
+    <div class="f"><label>Client secret</label><input name="client_secret" type="password" autocomplete="new-password" placeholder="${s.saved ? "Saved. Leave blank to keep it" : ""}"></div>
+    <div class="f"><label>Address of RhinoDocs</label><input name="app_url" data-init="ssoUrl" value="${esc(url)}" spellcheck="false"></div>
+    <div class="f"><label>Button text</label><input name="label" maxlength="40" value="${esc(s.label)}" placeholder="e.g. Microsoft"></div>
+    <div class="f wide"><label>Redirect address to enter at the provider</label><div class="secret" style="display:block;word-break:break-all;padding:8px 12px" id="sso-cb"></div></div></div>
+    <label class="check"><input type="checkbox" name="create_users" ${s.create_users ? "checked" : ""}> Create an account for anyone the provider lets in</label>
+    <p class="small muted">New accounts can see every organization, so limit who can use the app at the provider first. When this is off, people need an account here with the same email.</p>
+    <div class="f" style="max-width:240px"><label>Role for new accounts</label><select name="role">${[["viewer", "Viewer"], ["editor", "Editor"]].map(([v, l]) => `<option value="${v}" ${v === s.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <p class="small muted">Single sign-on doesn't ask for a RhinoDocs authenticator code. Require multi-factor sign-in at the provider.</p>
+    <button class="btn primary">Save single sign-on</button></form>`, { actions: s.enabled ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>' })}
+  ${card("Client portal", `<form data-form="portalTypes"><p class="muted" style="margin-top:0">Add a user with the <b>Client</b> role to give a customer read-only access to their own organization. Choose what clients can see:</p>
+    ${types.map(t => `<label class="check" style="align-items:flex-start;margin-bottom:9px"><input type="checkbox" value="${esc(t.slug)}" ${t.shown ? "checked" : ""}><span><b>${esc(t.name)}</b><br><span class="small muted">${esc(t.fields.join(", ") || "Name only")}</span></span></label>`).join("")}
+    <p class="small muted">Documents and files appear only when marked as shared. Passwords, notes, tags, tickets and the knowledge base never appear.</p><button class="btn primary">Save portal</button></form>`)}</div>`;
+}
+INIT.ssoUrl = el => { const upd = () => $("#sso-cb").textContent = el.value.trim().replace(/\/+$/, "") + "/api/auth/sso/callback"; el.addEventListener("input", upd); upd(); };
+F.sso = async (f, d) => { await PUT("/api/sso", d); toast("Single sign-on saved"); route(); };
+F.portalTypes = async f => { await PUT("/api/portal-settings", { types: [...f.querySelectorAll("input:checked")].map(x => x.value) }); toast("Portal saved"); };
+A.ssoUnlink = async el => { if (!confirm(`Unlink ${el.dataset.email} from single sign-on? The next person who signs in at the provider with this email address gets this account.`)) return; await DEL(`/api/users/${el.dataset.id}/sso`); toast("Unlinked"); route(); };
+INIT.userRole = el => { const upd = () => { const c = el.value === "client", o = $("#user-org"); o.hidden = !c; o.querySelector("select").required = c; }; el.addEventListener("change", upd); upd(); };
 
 boot();

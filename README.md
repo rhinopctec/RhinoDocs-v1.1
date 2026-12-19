@@ -48,6 +48,9 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **Password vault** | AES (Fernet) encrypted at rest, generator, rotation policies, copy without displaying. Every reveal is audited. Viewers cannot reveal. |
 | **Documents & KB** | Markdown with live preview, folders, tags, full version history, review cycles, 7 built-in templates (Network Overview, Onboarding, Offboarding, Backup & Restore, IR Contacts, Server Runbook, SOP). Org docs + global Knowledge Base. |
 | **Relationships** | Link anything to anything (server ↔ admin password ↔ backup job ↔ runbook ↔ vendor). Reverse links from fields show automatically ("what lives at this location?"). |
+| **Files** | Attach diagrams, PDFs and photos to assets, documents and organizations. |
+| **Network diagram** | Drawn for each organization from the links between its items, with monitoring status. |
+| **Client portal** | Read-only access for a customer to their own organization. |
 | **Global search** | Ctrl+K from anywhere. Searches names, every field (IPs, serials, MACs, hostnames), tags, usernames, URLs, document bodies. |
 | **Documentation Health score** | 0-100 per org: required fields, coverage of core areas, stale docs, overdue password rotation, expired items, with a clickable action list. |
 | **Expiration tracking** | Warranties, domains, SSL, licenses, contracts - dashboard + per org. |
@@ -56,11 +59,11 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **One-time imports** | IT Glue, Hudu and Vaultwarden / Bitwarden. |
 | **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups and integrations that stop syncing. |
 | **REST API** | Everything is scriptable. API keys per user; interactive docs at `/api/docs`. Works with n8n, PowerShell, Wazuh active responses. |
-| **Security** | Optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer), full audit log, non-root read-only container. |
+| **Security** | Optional single sign-on (Entra ID, Keycloak, other OpenID Connect), optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer/client), full audit log, non-root read-only container. |
 
 ## Backups
 
-All data lives in the `rhinodocs_data` volume: the database **and** `.secret_key` (if you didn't set `RHINODOCS_SECRET_KEY`).
+All data lives in the `rhinodocs_data` volume: the database, attached files **and** `.secret_key` (if you didn't set `RHINODOCS_SECRET_KEY`).
 
 ```bash
 docker compose exec rhinodocs python -m app.backup      # keeps the newest 14 in /data/backups
@@ -71,6 +74,8 @@ Schedule it with cron on the host, then have Veeam / your offsite job pick up th
 ```cron
 15 2 * * * cd /root/docker/rhinodocs && docker compose exec -T rhinodocs python -m app.backup
 ```
+
+Attached files are kept once in `/data/backups/files`, next to the archives. To restore them, copy that folder back to `/data/files`. Deleted files stay in it for 30 days.
 
 > Without the vault key, vaulted passwords cannot be decrypted. Keep the key somewhere separate from the backups.
 
@@ -84,6 +89,34 @@ Each user can turn this on under **Account → Authenticator app**. After that, 
 - **API keys** keep working without a code, so revoke any you no longer need.
 
 Codes depend on the time, so keep the server clock correct (`timedatectl` should show it as synchronized).
+
+## Single sign-on
+
+Set this up under **Administration → Sign-in and portal**. Passwords keep working too, so you can't lock yourself out.
+
+1. Copy the **redirect address** shown there. It must use the address people open RhinoDocs with.
+2. Create an app at your provider, and paste the redirect address into it:
+   - **Microsoft Entra ID:** App registrations → New registration, platform **Web**, single tenant. Create a client secret under Certificates & secrets, and copy its **value**. The issuer address is `https://login.microsoftonline.com/<tenant-id>/v2.0`.
+   - **Keycloak:** Create an OpenID Connect client with **Client authentication** on. The issuer address is `https://<keycloak>/realms/<realm>`. Users need a verified email.
+3. Enter the issuer address, client ID and client secret, and turn it on.
+
+Good to know:
+
+- **Who can sign in:** People who already have an account here with the same email. For Entra ID, that is the sign-in name (UPN). You can let RhinoDocs create accounts instead, but new viewers and editors see every organization, so restrict the app to the right people at the provider first.
+- **Multi-factor:** Single sign-on doesn't ask for a RhinoDocs authenticator code. Require multi-factor sign-in at the provider.
+- **Leavers:** Disabling someone at the provider doesn't disable their RhinoDocs password or an open session. Disable them here too.
+
+## Client portal
+
+Add a user with the **Client** role and choose their organization. They can see only that organization, and can't change anything.
+
+| Shown | Never shown |
+|---|---|
+| The asset types you allow under **Administration → Sign-in and portal** | Passwords, tickets and the knowledge base |
+| Documents and files you mark as shared | Notes and other long text fields, quick notes and tags |
+| The network diagram of those assets | Monitoring status, management links and remote access IDs |
+
+Select **Preview portal** on an organization to see what its clients see. Before going back to a version older than 1.4.0, disable client users, because older versions don't know the role.
 
 ## Integrations
 
@@ -145,16 +178,9 @@ docker compose up -d --build
 
 Built-in asset types update automatically on start; your data and custom types are untouched.
 
-## Roadmap ideas
-
-- SSO login (Keycloak / Entra ID via OIDC)
-- File attachments (diagrams, PDFs, photos of racks)
-- Client portal (read-only access for a customer's own org)
-- Network diagram view built from relationships
-
 ## Credits
 
-Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mono (SIL Open Font License). Markdown: marked, DOMPurify. All are bundled locally; RhinoDocs contacts other services only for the integrations and alerts you turn on.
+Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mono (SIL Open Font License). Markdown: marked, DOMPurify. All are bundled locally; RhinoDocs contacts other services only for the integrations, alerts and single sign-on you turn on.
 
 ## License
 
@@ -162,6 +188,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.4.0** - Single sign-on, file attachments, client portal and network diagram.
 - **1.3.0** - Scheduled integrations, IT Glue / Hudu / Vaultwarden imports, and email, Teams and Slack alerts.
 - **1.2.0** - Optional authenticator app codes at sign-in, with recovery codes and admin reset.
 - **1.1.0** - New interface: light and dark themes, Lucide icon set, Inter and JetBrains Mono fonts, redesigned sign-in, dashboard, record and password pages, clearer wording throughout.
