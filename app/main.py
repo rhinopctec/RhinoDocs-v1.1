@@ -14,14 +14,14 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, or_, select
 
-from . import integrations
+from . import integrations, totp
 from .core import (APP_NAME, COOKIE_SECURE, EXPIRY_WARN_DAYS, STALE_DOC_DAYS, ApiKey, Audit, Base,
                    Document, DocumentVersion, Organization, Password, Record, RecordType, Relation,
-                   SessionLocal, SessionToken, User, check_pw, decrypt, encrypt, engine, hash_pw,
-                   new_session_token, session_expiry, sha, utcnow)
+                   SessionLocal, SessionToken, User, UserTotp, check_pw, decrypt, encrypt, engine,
+                   hash_pw, new_session_token, session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -132,9 +132,17 @@ def get_or_404(db, model, obj_id):
 _failed: dict[str, list[float]] = defaultdict(list)
 
 
+def _check_lockout(key: str):
+    now = time.time()
+    _failed[key] = [t for t in _failed[key] if now - t < 900]
+    if len(_failed[key]) >= 8:
+        raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
+
+
 class LoginIn(BaseModel):
     email: str
     password: str
+    code: str = ""  # authenticator or recovery code, when the account uses one
 
 
 class SetupIn(BaseModel):
@@ -172,18 +180,21 @@ def setup(data: SetupIn, request: Request, response: Response, db=Depends(get_db
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db=Depends(get_db)):
     ip = client_ip(request)
-    now = time.time()
-    _failed[ip] = [t for t in _failed[ip] if now - t < 900]
-    if len(_failed[ip]) >= 8:
-        raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
+    _check_lockout(ip)
     u = db.scalar(select(User).where(User.email == data.email.strip().lower()))
     if not u or not u.active or not check_pw(data.password, u.pw_hash):
-        _failed[ip].append(now)
+        _failed[ip].append(time.time())
         audit(db, request, data.email, "login_failed", "user")
         db.commit()
         raise HTTPException(401, "Invalid email or password")
+    method = ""
+    row = _totp_row(db, u)
+    if row:
+        if not data.code.strip():
+            return {"ok": False, "code_required": True}
+        method = _use_code(db, request, u, row, data.code, 401)
     _failed.pop(ip, None)
-    audit(db, request, u, "login", "user", u.id)
+    audit(db, request, u, "login", "user", u.id, detail=f"{method} code" if method else "")
     _start_session(db, u, response)
     return {"ok": True}
 
@@ -201,8 +212,9 @@ def logout(request: Request, response: Response, db=Depends(get_db)):
 
 
 @app.get("/api/auth/me")
-def me(u: User = Depends(current_user)):
-    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "brand": APP_NAME, "version": VERSION}
+def me(u: User = Depends(current_user), db=Depends(get_db)):
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "brand": APP_NAME, "version": VERSION,
+            "authenticator": bool(_totp_row(db, u))}
 
 
 class PwChange(BaseModel):
@@ -217,6 +229,124 @@ def change_password(data: PwChange, request: Request, u: User = Depends(current_
         raise HTTPException(400, "Current password is incorrect")
     u.pw_hash = hash_pw(data.new)
     audit(db, request, u, "password_change", "user", u.id)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- authenticator app
+def _totp_row(db, u) -> Optional[UserTotp]:
+    """The user's authenticator, if it is turned on."""
+    row = db.get(UserTotp, u.id)
+    return row if row and row.enabled else None
+
+
+def _use_code(db, request, u, row, code: str, status: int = 400) -> str:
+    # Limited per account, because the client IP can come from a spoofed header
+    key = f"code:{u.id}"
+    _check_lockout(key)
+    method = totp.use_code(db, row, code)
+    if not method:
+        _failed[key].append(time.time())
+        audit(db, request, u, "code_failed", "user", u.id)
+        db.commit()
+        raise HTTPException(status, "That code is wrong, expired or already used. Try the next one.")
+    _failed.pop(key, None)
+    return method
+
+
+def _confirm_password(u, password: str):
+    key = f"password:{u.id}"
+    _check_lockout(key)
+    if not check_pw(password, u.pw_hash):
+        _failed[key].append(time.time())
+        raise HTTPException(400, "Password is incorrect")
+    _failed.pop(key, None)
+
+
+def browser_user(request: Request, u: User = Depends(current_user)) -> User:
+    """Sign-in security can only be changed from a signed-in browser, never with an API key."""
+    if request.headers.get("x-api-key") or request.headers.get("authorization"):
+        raise HTTPException(403, "Not available with an API key")
+    return u
+
+
+class TotpSetupIn(BaseModel):
+    password: str
+
+
+class TotpCodeIn(BaseModel):
+    code: str
+
+
+class TotpChangeIn(BaseModel):
+    password: str
+    code: str
+
+
+@app.post("/api/auth/authenticator/setup")
+def authenticator_setup(data: TotpSetupIn, u: User = Depends(browser_user), db=Depends(get_db)):
+    """Start setup. Sign-in does not change until a code is confirmed."""
+    _confirm_password(u, data.password)
+    if _totp_row(db, u):
+        raise HTTPException(400, "An authenticator is already set up")
+    secret = totp.new_secret()
+    db.merge(UserTotp(user_id=u.id, secret_enc=encrypt(secret), enabled=False, last_step=0))
+    db.commit()
+    return {"secret": secret, "qr": totp.qr_data_uri(totp.setup_uri(secret, APP_NAME, u.email))}
+
+
+@app.post("/api/auth/authenticator/enable")
+def authenticator_enable(data: TotpCodeIn, request: Request, u: User = Depends(browser_user), db=Depends(get_db)):
+    row = db.get(UserTotp, u.id)
+    if not row or row.enabled:
+        raise HTTPException(400, "Start the authenticator setup again")
+    _use_code(db, request, u, row, data.code)
+    row.enabled = True
+    codes = totp.new_recovery_codes(db, u.id)
+    # Sign out everywhere else, since those sessions never needed a code
+    current = sha(request.cookies.get("rd_session", ""))
+    for s in db.scalars(select(SessionToken).where(SessionToken.user_id == u.id, SessionToken.token_hash != current)):
+        db.delete(s)
+    audit(db, request, u, "authenticator_on", "user", u.id)
+    db.commit()
+    return {"recovery_codes": codes}
+
+
+@app.post("/api/auth/authenticator/recovery-codes")
+def authenticator_recovery_codes(data: TotpChangeIn, request: Request, u: User = Depends(browser_user), db=Depends(get_db)):
+    _confirm_password(u, data.password)
+    row = _totp_row(db, u)
+    if not row:
+        raise HTTPException(400, "No authenticator is set up")
+    _use_code(db, request, u, row, data.code)
+    codes = totp.new_recovery_codes(db, u.id)
+    audit(db, request, u, "recovery_codes", "user", u.id, detail="replaced")
+    db.commit()
+    return {"recovery_codes": codes}
+
+
+@app.post("/api/auth/authenticator/disable")
+def authenticator_disable(data: TotpChangeIn, request: Request, u: User = Depends(browser_user), db=Depends(get_db)):
+    _confirm_password(u, data.password)
+    row = _totp_row(db, u)
+    if not row:
+        raise HTTPException(400, "No authenticator is set up")
+    _use_code(db, request, u, row, data.code)
+    totp.remove(db, u.id)
+    audit(db, request, u, "authenticator_off", "user", u.id)
+    db.commit()
+    return {"ok": True}
+
+
+@app.delete("/api/users/{uid}/authenticator")
+def authenticator_reset(uid: int, request: Request, me_: User = Depends(admin), _: User = Depends(browser_user), db=Depends(get_db)):
+    """Admin reset for a user who lost their phone and recovery codes."""
+    if uid == me_.id:
+        raise HTTPException(400, "Turn off your own authenticator under Account")
+    u = get_or_404(db, User, uid)
+    totp.remove(db, u.id)
+    _failed.pop(f"code:{u.id}", None)
+    audit(db, request, me_, "authenticator_reset", "user", u.id, detail=u.email)
     db.commit()
     return {"ok": True}
 
@@ -237,7 +367,8 @@ def user_out(u):
 
 @app.get("/api/users")
 def list_users(_: User = Depends(admin), db=Depends(get_db)):
-    return [user_out(u) for u in db.scalars(select(User).order_by(User.email))]
+    on = set(db.scalars(select(UserTotp.user_id).where(UserTotp.enabled.is_(True))))
+    return [user_out(u) | {"authenticator": u.id in on} for u in db.scalars(select(User).order_by(User.email))]
 
 
 @app.post("/api/users")

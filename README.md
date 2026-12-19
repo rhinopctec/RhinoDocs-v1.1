@@ -1,6 +1,6 @@
 <img src="app/static/logo.png" alt="RhinoDocs logo" width="128">
 
-# RhinoDocs v1.1
+# RhinoDocs
 
 **IT documentation platform by RhinoPCTec** - track, find and know everything about an IT environment.
 Self-hosted, single Docker container, no license fees, no outside calls.
@@ -54,7 +54,7 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **IT Environment Handbook** | One click exports an org's entire documentation to Markdown (no secrets) for handoffs, audits or offline copies. |
 | **Integrations** | Snipe-IT (hardware → Configurations, Company → Org) and TacticalRMM (agents → Configurations, Client → Org). Devices found in both are merged, not duplicated. |
 | **REST API** | Everything is scriptable. API keys per user; interactive docs at `/api/docs`. Works with n8n, PowerShell, Wazuh active responses. |
-| **Security** | bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer), full audit log, non-root read-only container. |
+| **Security** | Optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer), full audit log, non-root read-only container. |
 
 ## Backups
 
@@ -71,6 +71,17 @@ Schedule it with cron on the host, then have Veeam / your offsite job pick up th
 ```
 
 > Without the vault key, vaulted passwords cannot be decrypted. Keep the key somewhere separate from the backups.
+
+## Authenticator app
+
+Each user can turn this on under **Account → Authenticator app**. After that, signing in needs a 6-digit code from Microsoft Authenticator, Google Authenticator, Authy or a similar app, as well as the password.
+
+- **Recovery codes:** You get 10 single-use codes during setup. Save them in your password manager.
+- **Lost phone:** Sign in with a recovery code, or ask an admin to select **Reset authenticator** in Administration → Users.
+- **Only admin locked out:** On the server, run `docker compose exec rhinodocs python -m app.reset_authenticator you@example.com`.
+- **API keys** keep working without a code, so revoke any you no longer need.
+
+Codes depend on the time, so keep the server clock correct (`timedatectl` should show it as synchronized).
 
 ## Integrations setup
 
@@ -101,7 +112,7 @@ Built-in asset types update automatically on start; your data and custom types a
 
 ## Roadmap ideas
 
-- TOTP / SSO login (Keycloak / Entra ID via OIDC)
+- SSO login (Keycloak / Entra ID via OIDC)
 - File attachments (diagrams, PDFs, photos of racks)
 - Wazuh agent sync and Veeam job status
 - Client portal (read-only access for a customer's own org)
@@ -117,5 +128,6 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.2.0** - Optional authenticator app codes at sign-in, with recovery codes and admin reset.
 - **1.1.0** - New interface: light and dark themes, Lucide icon set, Inter and JetBrains Mono fonts, redesigned sign-in, dashboard, record and password pages, clearer wording throughout.
 - **1.0.0** - First release.

@@ -119,21 +119,36 @@ async function boot() {
 async function refreshMeta() { [S.types, S.orgs] = await Promise.all([GET("/api/types"), GET("/api/orgs")]); }
 
 function renderAuth(mode, err) {
-  const setup = mode === "setup";
+  const setup = mode === "setup", code = mode === "code";
   $("#app").innerHTML = `<div class="auth"><div class="auth-brand">
     <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>by RhinoPCTec</span></div></div>
     <div><h2>Every client environment, documented and searchable.</h2><p>Assets, credentials, networks, procedures and renewals in one place, so any technician can pick up any ticket.</p></div>
     <div class="foot">${esc(S.brand)} ${esc(S.version)}</div></div>
   <div class="auth-form"><form data-form="${mode}">
-    <h1>${setup ? "Create the administrator" : "Sign in"}</h1><div class="sub">${setup ? "This account will manage users and settings." : "Use your RhinoDocs account."}</div>
+    <h1>${setup ? "Create the administrator" : code ? "Enter your code" : "Sign in"}</h1><div class="sub">${code ? "Open your authenticator app to get the 6-digit code." : setup ? "This account will manage users and settings." : "Use your RhinoDocs account."}</div>
     ${err ? `<div class="alert">${ic("circle-alert")}${esc(err)}</div>` : ""}
     ${setup ? `<div class="f"><label>Full name</label><input name="name" required autocomplete="name"></div>` : ""}
+    ${code ? `<div class="f"><label>Code</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">Lost your phone? Enter a recovery code instead.</div></div>` : `
     <div class="f"><label>Email</label><input name="email" type="email" required autocomplete="username"></div>
-    <div class="f"><label>Password</label><input name="password" type="password" ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} required>${setup ? `<div class="hint">At least 10 characters.</div>` : ""}</div>
-    <button class="btn primary block">${setup ? "Create account" : "Sign in"}</button></form></div></div>`;
+    <div class="f"><label>Password</label><input name="password" type="password" ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} required>${setup ? `<div class="hint">At least 10 characters.</div>` : ""}</div>`}
+    <button class="btn primary block">${setup ? "Create account" : "Sign in"}</button>
+    ${code ? `<p style="text-align:center"><a href="#" data-act="loginRestart">Use a different account</a></p>` : ""}</form></div></div>`;
   const f = $(".auth-form input"); if (f) f.focus();
 }
-F.login = async (f, d) => { try { await api("POST", "/api/auth/login", d); boot(); } catch (e) { renderAuth("login", e.message); } };
+let pendingLogin = null; // email and password, held only while waiting for the code
+F.login = async (f, d) => {
+  try {
+    const r = await api("POST", "/api/auth/login", d);
+    if (r.code_required) { pendingLogin = d; return renderAuth("code"); }
+    boot();
+  } catch (e) { renderAuth("login", e.message); }
+};
+F.code = async (f, d) => {
+  if (!pendingLogin) return renderAuth("login");
+  try { await api("POST", "/api/auth/login", { ...pendingLogin, code: d.code }); pendingLogin = null; boot(); }
+  catch (e) { renderAuth("code", e.message); }
+};
+A.loginRestart = () => { pendingLogin = null; renderAuth("login"); };
 F.setup = async (f, d) => { try { await POST("/api/setup", d); boot(); } catch (e) { renderAuth("setup", e.message); } };
 A.logout = async () => { await POST("/api/auth/logout"); S.me = null; location.hash = ""; boot(); };
 
@@ -517,10 +532,33 @@ async function pageProfile() {
   const keys = await GET("/api/apikeys");
   return pageHead({ title: "Account", sub: `${esc(S.me.email)} · ${esc(S.me.role)}` }) + `<div class="grid g2">
   ${card("Change password", `<form data-form="chpw"><div class="f"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div><div class="f"><label>New password</label><input type="password" name="new" minlength="10" required autocomplete="new-password"><div class="hint">At least 10 characters.</div></div><button class="btn primary">Update password</button></form>`)}
+  ${card("Authenticator app", S.me.authenticator
+    ? `<p class="muted" style="margin-top:0">You need a code from your authenticator app each time you sign in.</p><div class="row">${btn("New recovery codes", "totpCodes")}${btn("Turn off", "totpOff", "", "danger")}</div>`
+    : `<p class="muted" style="margin-top:0">Ask for a 6-digit code as well as your password when you sign in. Works with Microsoft Authenticator, Google Authenticator, Authy, 1Password and similar apps.</p>${btn("Set up authenticator", "totpStart", "", "primary", "smartphone")}`,
+    { actions: S.me.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>' })}
   ${card("API keys", `<p class="muted" style="margin:0 16px 12px">For scripts and automation. Send the key in the <code>X-API-Key</code> header. <a href="/api/docs" target="_blank" rel="noopener">API reference</a></p>${keysTable(keys)}
    ${canEdit() ? `<form data-form="newKey" class="row" style="padding:12px 16px;border-top:1px solid var(--line);flex-wrap:nowrap"><input name="name" placeholder="Key name, e.g. n8n" required><button class="btn">Create key</button></form>` : ""}`, { flush: true })}</div>`;
 }
 F.chpw = async (f, d) => { await POST("/api/auth/password", d); toast("Password updated"); f.reset(); };
+const TOTP = "/api/auth/authenticator";
+const pwField = `<div class="f"><label>Your password</label><input type="password" name="password" required autocomplete="current-password"></div>`;
+const codeField = hint => `<div class="f"><label>Code</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">${hint}</div></div>`;
+const showRecoveryCodes = codes => modal(`<div class="modal-h"><h2>Save your recovery codes</h2></div><div class="modal-b"><p style="margin-top:0">If you lose your phone, use one of these instead of a code. Each works once. Save them in your password manager now, because you won't see them again.</p>
+  <pre class="secret" style="display:block;padding:10px 12px;margin:0;columns:2">${codes.map(esc).join("\n")}</pre></div>
+  <div class="modal-f">${btn("Copy codes", "copy", `data-v="${esc(codes.join("\n"))}"`, "", "copy")}${btn("I've saved them", "closeRoute", "", "primary")}</div>`);
+A.totpStart = () => formModal("Set up authenticator", "totpStart", pwField, { submit: "Continue" });
+F.totpStart = async (f, d) => {
+  const r = await POST(TOTP + "/setup", d);
+  formModal("Set up authenticator", "totpEnable", `<p style="margin-top:0">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
+    <div style="text-align:center"><img src="${esc(r.qr)}" alt="QR code for your authenticator app" style="width:220px;height:220px;border-radius:8px"></div>
+    <p class="small muted">Can't scan it? Enter this key in the app: <span class="secret" style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</span> ${copyBtn(r.secret)}</p>${codeField("Codes change every 30 seconds.")}`, { submit: "Turn on" });
+};
+F.totpEnable = async (f, d) => { const r = await POST(TOTP + "/enable", d); S.me.authenticator = true; route(); showRecoveryCodes(r.recovery_codes); };
+A.totpCodes = () => formModal("New recovery codes", "totpCodes", `<p style="margin-top:0">Your old recovery codes will stop working.</p>${pwField}${codeField("From your authenticator app.")}`, { submit: "Create new codes" });
+F.totpCodes = async (f, d) => showRecoveryCodes((await POST(TOTP + "/recovery-codes", d)).recovery_codes);
+A.totpOff = () => formModal("Turn off authenticator", "totpOff", `<p style="margin-top:0">You will sign in with only your password.</p>${pwField}${codeField("From your authenticator app, or a recovery code.")}`, { submit: "Turn off" });
+F.totpOff = async (f, d) => { await POST(TOTP + "/disable", d); S.me.authenticator = false; closeModal(); toast("Authenticator turned off"); route(); };
+A.totpReset = async el => { if (!confirm(`Turn off the authenticator for ${el.dataset.email}? They will sign in with only their password until they set it up again.`)) return; await DEL(`/api/users/${el.dataset.id}/authenticator`); toast("Authenticator reset"); route(); };
 F.newKey = async (f, d) => {
   const k = await POST("/api/apikeys", d);
   modal(`<div class="modal-h"><h2>API key created</h2></div><div class="modal-b"><p style="margin-top:0">Copy this key now. You won't be able to see it again.</p><div class="secret" style="display:block;word-break:break-all;padding:10px 12px">${esc(k.key)}</div></div>
@@ -536,7 +574,7 @@ async function pageAdmin(tab) {
   if (tab === "users") {
     const users = await GET("/api/users");
     body = `<div class="toolbar"><span class="muted small">Admins manage everything. Editors create and edit and can view passwords. Viewers have read-only access and cannot view passwords.</span>${btn("Add user", "userForm", "", "primary", "plus")}</div>` +
-      card("", `<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Last sign-in</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(u.role[0].toUpperCase() + u.role.slice(1))}</td><td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Disabled</span>'}</td><td class="muted small">${u.last_login ? ago(u.last_login) : "Never"}</td><td class="num"><a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>Edit</a></td></tr>`).join("")}</table>`, { flush: true });
+      card("", `<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(u.role[0].toUpperCase() + u.role.slice(1))}</td><td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Disabled</span>'}</td><td>${u.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>'}</td><td class="muted small">${u.last_login ? ago(u.last_login) : "Never"}</td><td class="num nowrap">${u.authenticator && u.id !== S.me.id ? btn("Reset authenticator", "totpReset", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}<a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>Edit</a></td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "types") {
     body = `<div class="toolbar"><span class="muted small">Built-in types update with RhinoDocs. Add custom types for anything else, such as printers, cameras, Microsoft 365 tenants or OT devices.</span>${btn("Add custom type", "typeForm", "", "primary", "plus")}</div>` +
       card("", `<table><tr><th>Type</th><th>Fields</th><th>Source</th><th></th></tr>${S.types.map(t => `<tr><td><span class="cell-ic">${ic(t.icon)}<b>${esc(t.name)}</b></span></td><td class="small">${t.fields.map(f => esc(f.label)).join(", ")}</td><td>${t.builtin ? '<span class="badge">Built-in</span>' : '<span class="badge ok">Custom</span>'}</td><td class="num nowrap">${t.builtin ? "" : btn("Edit", "typeForm", `data-id="${t.id}"`, "sm") + " " + btn("Delete", "delType", `data-id="${t.id}"`, "sm danger")}</td></tr>`).join("")}</table>`, { flush: true });
@@ -559,7 +597,7 @@ Invoke-RestMethod -Method Post -Uri "https://docs.example.com/api/records" -Head
     body = card("All API keys", keysTable(await GET("/api/apikeys")), { flush: true, meta: "Users create their own keys under Account" });
   } else if (tab === "audit") {
     const log = await GET("/api/audit?limit=500");
-    const tone = a => ({ reveal: "warn", login_failed: "bad", delete: "bad", login: "ok" }[a] || "");
+    const tone = a => ({ reveal: "warn", login_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
     body = `<div class="toolbar"><input placeholder="Filter audit log" data-init="filter"><span class="muted small">Latest 500 events. Source IP comes from Cloudflare when proxied.</span></div>` +
       card("", `<table class="filterable"><tr><th>Time</th><th>User</th><th>Event</th><th>Object</th><th>Detail</th><th>Source IP</th></tr>${log.map(a => `<tr class="click"><td class="muted small nowrap">${fmt(a.ts)}</td><td>${esc(a.user)}</td><td><span class="badge ${tone(a.action)}">${esc(a.action.replace("_", " "))}</span></td><td class="small">${esc(a.kind)}${a.obj_id ? " #" + a.obj_id : ""}</td><td>${esc(a.detail)}</td><td class="mono small">${esc(a.ip)}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "backup") {

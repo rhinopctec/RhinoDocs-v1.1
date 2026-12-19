@@ -98,6 +98,22 @@ class SessionToken(Base):
     expires: Mapped[datetime] = mapped_column(DateTime)
 
 
+class UserTotp(Base):
+    """Authenticator app for a user. Kept in its own table so existing databases need no migration."""
+    __tablename__ = "user_totp"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    secret_enc: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)  # False until the first code is confirmed
+    last_step: Mapped[int] = mapped_column(Integer, default=0)  # last time step used, so codes cannot be replayed
+    created: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class RecoveryCode(Base):
+    __tablename__ = "recovery_codes"
+    code_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+
+
 class ApiKey(Base):
     __tablename__ = "api_keys"
     id: Mapped[int] = mapped_column(primary_key=True)

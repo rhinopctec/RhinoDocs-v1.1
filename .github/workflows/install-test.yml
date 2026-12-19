@@ -1,0 +1,61 @@
+name: Install test
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Fresh install
+            start: ""
+          - name: Upgrade from 1.1.0
+            start: cc4885cba2a8d8a45f23db4276730b25396a37fe
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install
+        run: |
+          set -euo pipefail
+          if [ -n "${{ matrix.start }}" ]; then git checkout -q "${{ matrix.start }}"; fi
+          bash install.sh
+
+      - name: Create the admin, store a password, and read it back
+        run: |
+          set -euo pipefail
+          api() { curl -fsS -b jar -c jar -H 'X-RhinoDocs: 1' -H 'Content-Type: application/json' "$@"; }
+          base=http://localhost:8090
+          api "$base/health"
+          api "$base/" | grep -q '<title>RhinoDocs'
+          api "$base/api/setup" -d '{"email":"ci@example.com","name":"CI","password":"ci-only-password"}'
+          org=$(api "$base/api/orgs" -d '{"name":"CI Org"}' | jq -er .id)
+          id=$(api "$base/api/passwords" -d "{\"org_id\":$org,\"name\":\"CI entry\",\"password\":\"round-trip\"}" | jq -er .id)
+          echo "$base/api/passwords/$id/reveal" > reveal-url
+
+      - name: Run this version's installer over it and check the data
+        run: |
+          set -euo pipefail
+          before=$(sha256sum .env)
+          git checkout -q "$GITHUB_SHA"
+          bash install.sh
+          [ "$before" = "$(sha256sum .env)" ]
+          url=$(cat reveal-url)
+          curl -fsS -X POST -b jar -H 'X-RhinoDocs: 1' "$url" | jq -e '.password == "round-trip"'
+
+      - name: Test authenticator sign-in
+        run: python3 tests/authenticator_test.py http://localhost:8090 ci@example.com ci-only-password
+
+      - name: Show the app log if something failed
+        if: failure()
+        run: docker logs --tail 80 rhinodocs
