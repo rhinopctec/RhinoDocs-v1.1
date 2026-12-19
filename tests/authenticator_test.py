@@ -1,6 +1,6 @@
 """End-to-end test of authenticator sign-in against a running install (standard library only).
 
-Usage: python3 tests/authenticator_test.py http://localhost:8090 admin@example.com password
+Usage: python3 tests/authenticator_test.py http://localhost:8890 admin@example.com password
 Needs the container to be running on this machine, for the lockout reset tool.
 """
 import base64

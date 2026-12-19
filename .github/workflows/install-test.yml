@@ -18,8 +18,10 @@ jobs:
         include:
           - name: Fresh install
             start: ""
+            port: 8890
           - name: Upgrade from 1.1.0
             start: cc4885cba2a8d8a45f23db4276730b25396a37fe
+            port: 8090  # an update keeps the port already in .env
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,7 +37,7 @@ jobs:
         run: |
           set -euo pipefail
           api() { curl -fsS -b jar -c jar -H 'X-RhinoDocs: 1' -H 'Content-Type: application/json' "$@"; }
-          base=http://localhost:8090
+          base=http://localhost:${{ matrix.port }}
           api "$base/health"
           api "$base/" | grep -q '<title>RhinoDocs'
           api "$base/api/setup" -d '{"email":"ci@example.com","name":"CI","password":"ci-only-password"}'
@@ -54,7 +56,7 @@ jobs:
           curl -fsS -X POST -b jar -H 'X-RhinoDocs: 1' "$url" | jq -e '.password == "round-trip"'
 
       - name: Test authenticator sign-in
-        run: python3 tests/authenticator_test.py http://localhost:8090 ci@example.com ci-only-password
+        run: python3 tests/authenticator_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 
       - name: Show the app log if something failed
         if: failure()

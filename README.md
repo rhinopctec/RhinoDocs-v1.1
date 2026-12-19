@@ -14,7 +14,7 @@ curl -fsSL https://raw.githubusercontent.com/rhinopctec/RhinoDocs-v1.1/main/inst
 ```
 
 This installs to `~/docker/rhinodocs`, creates `.env` with a new vault key, and starts RhinoDocs. Run it again to update; it backs up first and keeps your `.env`.
-If port 8090 is taken, end the command with `| RHINODOCS_PORT=8091 bash`.
+If port 8890 is taken, end the command with `| RHINODOCS_PORT=8891 bash`.
 
 ### Manual install
 
@@ -27,14 +27,14 @@ docker compose up -d --build
 docker compose logs -f           # wait for "Application startup complete"
 ```
 
-Browse to `http://<host>:8090` and create the first admin account.
+Browse to `http://<host>:8890` and create the first admin account.
 
-For step-by-step instructions, see the [Installation Guide (PDF)](docs/RhinoDocs-Installation-Guide.pdf). It was written for the v1.0 zip file, so use the `git clone` command above in place of its Step 1, and port 8090 wherever it says to browse to 8080.
+For step-by-step instructions, see the [Installation Guide (PDF)](docs/RhinoDocs-Installation-Guide.pdf). It was written for the v1.0 zip file, so use the `git clone` command above in place of its Step 1, and port 8890 wherever it says to browse to 8080.
 
 ### Publishing through Cloudflare Zero Trust
 
 Add a public hostname to your existing tunnel, e.g. `docs.rhinopctec.com → http://rhinodocs:8080`
-(or `http://<host-ip>:8090`), protect it with an Access application, then set
+(or `http://<host-ip>:8890`), protect it with an Access application, then set
 `RHINODOCS_COOKIE_SECURE=true` in `.env` and `docker compose up -d`.
 The audit log records the real client IP from `CF-Connecting-IP`.
 
