@@ -16,6 +16,8 @@ docker compose logs -f           # wait for "Application startup complete"
 
 Browse to `http://<host>:8080` and create the first admin account.
 
+For step-by-step instructions, see the [Installation Guide (PDF)](docs/RhinoDocs-Installation-Guide.pdf). It was written for the v1.0 zip file, so use the `git clone` command above in place of its Step 1.
+
 ### Publishing through Cloudflare Zero Trust
 
 Add a public hostname to your existing tunnel, e.g. `docs.rhinopctec.com → http://rhinodocs:8080`
