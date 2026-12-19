@@ -120,7 +120,7 @@ Select **Preview portal** on an organization to see what its clients see. Before
 
 ## Integrations
 
-Go to **Administration → Integrations → Add integration**. Each form says where to find the key it needs and which read-only role to use. Saved keys are encrypted with your vault key.
+Go to **Administration → Integrations → Add integration**. **For step-by-step instructions for each service, see the [Integrations Guide](docs/INTEGRATIONS.md).** Each form says where to find the key it needs and which read-only role to use. Saved keys are encrypted with your vault key.
 
 | Service | What it brings in |
 |---|---|
