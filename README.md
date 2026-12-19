@@ -6,8 +6,8 @@ Self-hosted, single Docker container, no license fees, no outside calls.
 ## Quick start
 
 ```bash
-# On your Docker host (e.g. /root/docker/rhinodocs)
-unzip RhinoDocs-v1.0.zip && cd rhinodocs
+# On your Docker host (e.g. in /root/docker)
+git clone https://github.com/rhinopctec/RhinoDocs-v1.1.git rhinodocs && cd rhinodocs
 cp .env.example .env
 openssl rand -base64 48          # paste into RHINODOCS_SECRET_KEY in .env, and save it in your password manager
 docker compose up -d --build
@@ -95,6 +95,10 @@ Built-in asset types update automatically on start; your data and custom types a
 ## Credits
 
 Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mono (SIL Open Font License). Markdown: marked, DOMPurify. All are bundled locally; RhinoDocs makes no external requests.
+
+## License
+
+[MIT](LICENSE). Bundled fonts and libraries keep their own licenses.
 
 ## Changelog
 
