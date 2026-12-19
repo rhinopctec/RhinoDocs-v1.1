@@ -1,0 +1,16 @@
+# Secrets and local config
+.env
+.env.*
+!.env.example
+.secret_key
+
+# Local data
+/data/
+*.db
+*.sqlite*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/

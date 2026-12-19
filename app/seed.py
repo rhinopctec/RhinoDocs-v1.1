@@ -1,0 +1,115 @@
+"""Built-in asset types. Field schema:
+key, label, type (text|textarea|number|date|bool|select|url|ip|email|phone|ref),
+options (select), ref (record-type slug for ref), required, expiry (date fields tracked on dashboard),
+list (show as a column in tables).
+"""
+
+def F(key, label, type="text", **kw):
+    d = {"key": key, "label": label, "type": type}
+    d.update(kw)
+    return d
+
+
+BUILTIN_TYPES = [
+    {"slug": "configuration", "name": "Configurations", "icon": "server", "sort": 10, "fields": [
+        F("kind", "Type", "select", required=True, list=True, options=["Server", "Virtual Machine", "Workstation", "Laptop",
+          "Firewall", "Router", "Switch", "Access Point", "NAS / SAN", "Printer", "UPS", "Phone", "Hypervisor", "Other"]),
+        F("status", "Status", "select", list=True, options=["Active", "In Stock", "In Repair", "Retired"]),
+        F("hostname", "Hostname", list=True),
+        F("ip", "Primary IP", "ip", list=True),
+        F("mac", "MAC Address"),
+        F("manufacturer", "Manufacturer"),
+        F("model", "Model", list=True),
+        F("serial", "Serial Number", required=True),
+        F("asset_tag", "Asset Tag"),
+        F("os", "Operating System", list=True),
+        F("location", "Location", "ref", ref="location"),
+        F("assigned_to", "Assigned To", "ref", ref="contact"),
+        F("mgmt_url", "Management URL", "url"),
+        F("warranty_expires", "Warranty Expires", "date", expiry=True),
+        F("purchase_date", "Purchase Date", "date"),
+        F("rmm_id", "TacticalRMM Agent ID"),
+        F("snipeit_id", "Snipe-IT Asset ID"),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "contact", "name": "Contacts", "icon": "user", "sort": 20, "fields": [
+        F("title", "Title", list=True),
+        F("email", "Email", "email", required=True, list=True),
+        F("phone", "Office Phone", "phone", list=True),
+        F("mobile", "Mobile", "phone"),
+        F("location", "Location", "ref", ref="location"),
+        F("primary", "Primary Contact", "bool", list=True),
+        F("authorized", "Authorized to approve changes", "bool"),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "location", "name": "Locations", "icon": "map-pin", "sort": 30, "fields": [
+        F("address", "Address", required=True, list=True),
+        F("city", "City", list=True), F("state", "State / Province", list=True), F("postal", "Postal Code"),
+        F("phone", "Phone", "phone"),
+        F("hours", "Business Hours"),
+        F("access", "Access Instructions / Alarm Info", "textarea"),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "network", "name": "Networks", "icon": "network", "sort": 40, "fields": [
+        F("cidr", "Subnet (CIDR)", "text", required=True, list=True),
+        F("vlan", "VLAN ID", "number", list=True),
+        F("gateway", "Gateway", "ip", list=True),
+        F("dns", "DNS Servers"),
+        F("dhcp", "DHCP Scope / Server"),
+        F("location", "Location", "ref", ref="location"),
+        F("purpose", "Purpose", "select", list=True, options=["LAN", "Servers", "Management", "Guest", "VoIP", "IoT / OT", "DMZ", "VPN", "Other"]),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "internet", "name": "Internet / WAN", "icon": "radio-tower", "sort": 45, "fields": [
+        F("isp", "ISP", required=True, list=True),
+        F("circuit_id", "Circuit / Account ID"),
+        F("bandwidth", "Bandwidth", list=True),
+        F("static_ips", "Static IP(s)", list=True),
+        F("support_phone", "ISP Support Phone", "phone"),
+        F("location", "Location", "ref", ref="location"),
+        F("contract_expires", "Contract Expires", "date", expiry=True),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "domain", "name": "Domains", "icon": "globe", "sort": 50, "fields": [
+        F("registrar", "Registrar", required=True, list=True),
+        F("dns_host", "DNS Host", list=True),
+        F("expires", "Expires", "date", expiry=True, required=True, list=True),
+        F("auto_renew", "Auto-Renew", "bool", list=True),
+        F("mx", "Mail Provider (MX)"),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "ssl", "name": "SSL Certificates", "icon": "lock", "sort": 55, "fields": [
+        F("common_name", "Common Name", required=True, list=True),
+        F("issuer", "Issuer", list=True),
+        F("expires", "Expires", "date", expiry=True, required=True, list=True),
+        F("hosts", "Installed On", "textarea"),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "application", "name": "Applications & Licensing", "icon": "package", "sort": 60, "fields": [
+        F("vendor", "Vendor", list=True),
+        F("version", "Version", list=True),
+        F("seats", "Seats / Licenses", "number", list=True),
+        F("license_expires", "License / Renewal Expires", "date", expiry=True, list=True),
+        F("hosted_on", "Hosted On", "ref", ref="configuration"),
+        F("admin_url", "Admin URL", "url"),
+        F("notes", "Notes (keys go in the Password Vault)", "textarea"),
+    ]},
+    {"slug": "backup", "name": "Backups", "icon": "hard-drive", "sort": 70, "fields": [
+        F("product", "Product", required=True, list=True, ),
+        F("scope", "What is backed up", "textarea", required=True),
+        F("schedule", "Schedule", list=True),
+        F("target", "Target / Repository", list=True),
+        F("offsite", "Offsite / Immutable copy", "bool", list=True),
+        F("retention", "Retention"),
+        F("last_restore_test", "Last Restore Test", "date", list=True),
+        F("notes", "Notes", "textarea"),
+    ]},
+    {"slug": "vendor", "name": "Vendors", "icon": "handshake", "sort": 80, "fields": [
+        F("website", "Website", "url", list=True),
+        F("support_phone", "Support Phone", "phone", list=True),
+        F("support_email", "Support Email", "email"),
+        F("account_number", "Account Number", list=True),
+        F("contract_expires", "Contract Expires", "date", expiry=True),
+        F("notes", "Notes", "textarea"),
+    ]},
+]

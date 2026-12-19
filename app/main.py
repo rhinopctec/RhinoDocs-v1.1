@@ -1,0 +1,1073 @@
+"""RhinoDocs - IT documentation platform API + web UI."""
+import json
+import os
+import re
+import secrets
+import time
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from typing import Any, Optional
+
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+from sqlalchemy import String, cast, func, or_, select
+
+from . import integrations
+from .core import (APP_NAME, COOKIE_SECURE, EXPIRY_WARN_DAYS, STALE_DOC_DAYS, ApiKey, Audit, Base,
+                   Document, DocumentVersion, Organization, Password, Record, RecordType, Relation,
+                   SessionLocal, SessionToken, User, check_pw, decrypt, encrypt, engine, hash_pw,
+                   new_session_token, session_expiry, sha, utcnow)
+from .seed import BUILTIN_TYPES
+
+VERSION = "1.1.0"
+STATIC = os.path.join(os.path.dirname(__file__), "static")
+app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
+
+
+# --------------------------------------------------------------------------- startup
+@app.on_event("startup")
+def startup():
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        for t in BUILTIN_TYPES:
+            rt = db.scalar(select(RecordType).where(RecordType.slug == t["slug"]))
+            if not rt:
+                db.add(RecordType(builtin=True, **t))
+            elif rt.builtin:
+                rt.fields, rt.name, rt.icon, rt.sort = t["fields"], t["name"], t["icon"], t["sort"]
+        db.commit()
+        # Optional bootstrap admin from env (only when no users exist)
+        email, pw = os.getenv("RHINODOCS_ADMIN_EMAIL"), os.getenv("RHINODOCS_ADMIN_PASSWORD")
+        if email and pw and not db.scalar(select(func.count(User.id))):
+            db.add(User(email=email.lower(), name="Administrator", pw_hash=hash_pw(pw), role="admin"))
+            db.commit()
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
+    if not request.url.path.startswith("/api/docs"):
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; frame-ancestors 'none'")
+    return resp
+
+
+# --------------------------------------------------------------------------- deps
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
+
+def client_ip(request: Request) -> str:
+    return (request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for", "").split(",")[0]
+            or (request.client.host if request.client else ""))
+
+
+def current_user(request: Request, db=Depends(get_db)) -> User:
+    # API key (integrations / scripts)
+    key = request.headers.get("x-api-key") or ""
+    auth = request.headers.get("authorization", "")
+    if not key and auth.lower().startswith("bearer rd_"):
+        key = auth[7:]
+    if key:
+        ak = db.scalar(select(ApiKey).where(ApiKey.key_hash == sha(key)))
+        if ak:
+            u = db.get(User, ak.user_id)
+            if u and u.active:
+                ak.last_used = utcnow()
+                db.commit()
+                return u
+        raise HTTPException(401, "Invalid API key")
+    # Browser session
+    tok = request.cookies.get("rd_session")
+    if tok:
+        s = db.get(SessionToken, sha(tok))
+        if s and s.expires > utcnow():
+            u = db.get(User, s.user_id)
+            if u and u.active:
+                if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("x-rhinodocs") != "1":
+                    raise HTTPException(403, "Missing CSRF header")
+                return u
+    raise HTTPException(401, "Not authenticated")
+
+
+def editor(u: User = Depends(current_user)) -> User:
+    if u.role not in ("admin", "editor"):
+        raise HTTPException(403, "Editor role required")
+    return u
+
+
+def admin(u: User = Depends(current_user)) -> User:
+    if u.role != "admin":
+        raise HTTPException(403, "Admin role required")
+    return u
+
+
+def audit(db, request, user, action, kind="", obj_id=None, org_id=None, detail=""):
+    db.add(Audit(user=getattr(user, "email", str(user or "")), action=action, kind=kind, obj_id=obj_id,
+                 org_id=org_id, detail=detail[:500], ip=client_ip(request) if request else ""))
+
+
+def iso(d):
+    return d.isoformat() + "Z" if isinstance(d, datetime) else d
+
+
+def get_or_404(db, model, obj_id):
+    obj = db.get(model, obj_id)
+    if not obj:
+        raise HTTPException(404, f"{model.__name__} not found")
+    return obj
+
+
+# --------------------------------------------------------------------------- auth
+_failed: dict[str, list[float]] = defaultdict(list)
+
+
+class LoginIn(BaseModel):
+    email: str
+    password: str
+
+
+class SetupIn(BaseModel):
+    email: str
+    name: str = "Administrator"
+    password: str = Field(min_length=10)
+
+
+def _start_session(db, user, response: Response):
+    tok = new_session_token()
+    db.add(SessionToken(token_hash=sha(tok), user_id=user.id, expires=session_expiry()))
+    user.last_login = utcnow()
+    db.commit()
+    response.set_cookie("rd_session", tok, httponly=True, samesite="strict", secure=COOKIE_SECURE,
+                        max_age=60 * 60 * 24)
+
+
+@app.get("/api/setup")
+def setup_status(db=Depends(get_db)):
+    return {"needs_setup": not db.scalar(select(func.count(User.id))), "brand": APP_NAME, "version": VERSION}
+
+
+@app.post("/api/setup")
+def setup(data: SetupIn, request: Request, response: Response, db=Depends(get_db)):
+    if db.scalar(select(func.count(User.id))):
+        raise HTTPException(400, "Setup already completed")
+    u = User(email=data.email.strip().lower(), name=data.name, pw_hash=hash_pw(data.password), role="admin")
+    db.add(u)
+    db.commit()
+    audit(db, request, u, "setup", "user", u.id)
+    _start_session(db, u, response)
+    return {"ok": True}
+
+
+@app.post("/api/auth/login")
+def login(data: LoginIn, request: Request, response: Response, db=Depends(get_db)):
+    ip = client_ip(request)
+    now = time.time()
+    _failed[ip] = [t for t in _failed[ip] if now - t < 900]
+    if len(_failed[ip]) >= 8:
+        raise HTTPException(429, "Too many failed attempts. Try again in 15 minutes.")
+    u = db.scalar(select(User).where(User.email == data.email.strip().lower()))
+    if not u or not u.active or not check_pw(data.password, u.pw_hash):
+        _failed[ip].append(now)
+        audit(db, request, data.email, "login_failed", "user")
+        db.commit()
+        raise HTTPException(401, "Invalid email or password")
+    _failed.pop(ip, None)
+    audit(db, request, u, "login", "user", u.id)
+    _start_session(db, u, response)
+    return {"ok": True}
+
+
+@app.post("/api/auth/logout")
+def logout(request: Request, response: Response, db=Depends(get_db)):
+    tok = request.cookies.get("rd_session")
+    if tok:
+        s = db.get(SessionToken, sha(tok))
+        if s:
+            db.delete(s)
+            db.commit()
+    response.delete_cookie("rd_session")
+    return {"ok": True}
+
+
+@app.get("/api/auth/me")
+def me(u: User = Depends(current_user)):
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "brand": APP_NAME, "version": VERSION}
+
+
+class PwChange(BaseModel):
+    current: str
+    new: str = Field(min_length=10)
+
+
+@app.post("/api/auth/password")
+def change_password(data: PwChange, request: Request, u: User = Depends(current_user), db=Depends(get_db)):
+    u = db.get(User, u.id)
+    if not check_pw(data.current, u.pw_hash):
+        raise HTTPException(400, "Current password is incorrect")
+    u.pw_hash = hash_pw(data.new)
+    audit(db, request, u, "password_change", "user", u.id)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- users & API keys
+class UserIn(BaseModel):
+    email: str
+    name: str = ""
+    role: str = "editor"
+    password: Optional[str] = None
+    active: bool = True
+
+
+def user_out(u):
+    return {"id": u.id, "email": u.email, "name": u.name, "role": u.role, "active": u.active,
+            "last_login": iso(u.last_login), "created": iso(u.created)}
+
+
+@app.get("/api/users")
+def list_users(_: User = Depends(admin), db=Depends(get_db)):
+    return [user_out(u) for u in db.scalars(select(User).order_by(User.email))]
+
+
+@app.post("/api/users")
+def create_user(data: UserIn, request: Request, me_: User = Depends(admin), db=Depends(get_db)):
+    if data.role not in ("admin", "editor", "viewer"):
+        raise HTTPException(400, "Bad role")
+    if not data.password or len(data.password) < 10:
+        raise HTTPException(400, "Password must be at least 10 characters")
+    if db.scalar(select(User).where(User.email == data.email.lower())):
+        raise HTTPException(400, "Email already exists")
+    u = User(email=data.email.lower(), name=data.name, role=data.role, pw_hash=hash_pw(data.password), active=data.active)
+    db.add(u)
+    db.commit()
+    audit(db, request, me_, "create", "user", u.id, detail=u.email)
+    db.commit()
+    return user_out(u)
+
+
+@app.put("/api/users/{uid}")
+def update_user(uid: int, data: UserIn, request: Request, me_: User = Depends(admin), db=Depends(get_db)):
+    u = get_or_404(db, User, uid)
+    if data.role not in ("admin", "editor", "viewer"):
+        raise HTTPException(400, "Bad role")
+    u.name, u.role, u.active = data.name, data.role, data.active
+    if data.password:
+        if len(data.password) < 10:
+            raise HTTPException(400, "Password must be at least 10 characters")
+        u.pw_hash = hash_pw(data.password)
+    if not u.active:
+        for s in db.scalars(select(SessionToken).where(SessionToken.user_id == u.id)):
+            db.delete(s)
+    audit(db, request, me_, "update", "user", u.id, detail=u.email)
+    db.commit()
+    return user_out(u)
+
+
+@app.get("/api/apikeys")
+def list_keys(u: User = Depends(current_user), db=Depends(get_db)):
+    q = select(ApiKey) if u.role == "admin" else select(ApiKey).where(ApiKey.user_id == u.id)
+    return [{"id": k.id, "name": k.name, "prefix": k.prefix, "user_id": k.user_id, "created": iso(k.created),
+             "last_used": iso(k.last_used)} for k in db.scalars(q)]
+
+
+class KeyIn(BaseModel):
+    name: str
+
+
+@app.post("/api/apikeys")
+def create_key(data: KeyIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    raw = "rd_" + secrets.token_urlsafe(32)
+    k = ApiKey(name=data.name, prefix=raw[:10], key_hash=sha(raw), user_id=u.id)
+    db.add(k)
+    db.commit()
+    audit(db, request, u, "create", "apikey", k.id, detail=data.name)
+    db.commit()
+    return {"id": k.id, "key": raw, "note": "Copy this key now - it will not be shown again."}
+
+
+@app.delete("/api/apikeys/{kid}")
+def delete_key(kid: int, request: Request, u: User = Depends(current_user), db=Depends(get_db)):
+    k = get_or_404(db, ApiKey, kid)
+    if u.role != "admin" and k.user_id != u.id:
+        raise HTTPException(403, "Not your key")
+    db.delete(k)
+    audit(db, request, u, "delete", "apikey", kid)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- organizations
+class OrgIn(BaseModel):
+    name: str
+    short_name: str = ""
+    org_type: str = "Client"
+    status: str = "Active"
+    description: str = ""
+    quick_notes: str = ""
+
+
+def org_out(o):
+    return {"id": o.id, "name": o.name, "short_name": o.short_name, "org_type": o.org_type, "status": o.status,
+            "description": o.description, "quick_notes": o.quick_notes, "created": iso(o.created), "updated": iso(o.updated)}
+
+
+@app.get("/api/orgs")
+def list_orgs(u: User = Depends(current_user), db=Depends(get_db)):
+    orgs = db.scalars(select(Organization).order_by(Organization.name)).all()
+    counts = dict(db.execute(select(Record.org_id, func.count(Record.id)).where(Record.archived == False).group_by(Record.org_id)).all())  # noqa: E712
+    out = []
+    for o in orgs:
+        d = org_out(o)
+        d["record_count"] = counts.get(o.id, 0)
+        d["health"] = org_health(db, o.id)["score"]
+        out.append(d)
+    return out
+
+
+@app.post("/api/orgs")
+def create_org(data: OrgIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    o = Organization(**data.model_dump())
+    db.add(o)
+    db.commit()
+    audit(db, request, u, "create", "org", o.id, o.id, o.name)
+    db.commit()
+    return org_out(o)
+
+
+@app.get("/api/orgs/{oid}")
+def get_org(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    o = get_or_404(db, Organization, oid)
+    d = org_out(o)
+    d["counts"] = {slug: n for slug, n in db.execute(
+        select(RecordType.slug, func.count(Record.id)).join(Record, Record.type_id == RecordType.id)
+        .where(Record.org_id == oid, Record.archived == False).group_by(RecordType.slug)).all()}  # noqa: E712
+    d["counts"]["passwords"] = db.scalar(select(func.count(Password.id)).where(Password.org_id == oid))
+    d["counts"]["documents"] = db.scalar(select(func.count(Document.id)).where(Document.org_id == oid))
+    d["health"] = org_health(db, oid)
+    d["expirations"] = expirations(db, oid)
+    return d
+
+
+@app.put("/api/orgs/{oid}")
+def update_org(oid: int, data: OrgIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    o = get_or_404(db, Organization, oid)
+    for k, v in data.model_dump().items():
+        setattr(o, k, v)
+    audit(db, request, u, "update", "org", oid, oid, o.name)
+    db.commit()
+    return org_out(o)
+
+
+@app.delete("/api/orgs/{oid}")
+def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    o = get_or_404(db, Organization, oid)
+    for m in (Record, Password, Document):
+        for x in db.scalars(select(m).where(m.org_id == oid)):
+            db.delete(x)
+    db.delete(o)
+    audit(db, request, u, "delete", "org", oid, oid, o.name)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- record types
+class TypeIn(BaseModel):
+    name: str
+    icon: str = "box"
+    fields: list[dict]
+    sort: int = 100
+
+
+def type_out(t):
+    return {"id": t.id, "slug": t.slug, "name": t.name, "icon": t.icon, "fields": t.fields, "builtin": t.builtin, "sort": t.sort}
+
+
+@app.get("/api/types")
+def list_types(u: User = Depends(current_user), db=Depends(get_db)):
+    return [type_out(t) for t in db.scalars(select(RecordType).order_by(RecordType.sort, RecordType.name))]
+
+
+def _clean_fields(fields):
+    valid = {"text", "textarea", "number", "date", "bool", "select", "url", "ip", "email", "phone", "ref"}
+    out, seen = [], set()
+    for f in fields:
+        key = re.sub(r"[^a-z0-9_]", "_", (f.get("key") or f.get("label", "")).strip().lower())[:40]
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        t = f.get("type", "text") if f.get("type") in valid else "text"
+        out.append({"key": key, "label": f.get("label") or key, "type": t, "options": f.get("options") or [],
+                    "ref": f.get("ref", ""), "required": bool(f.get("required")), "expiry": bool(f.get("expiry")) and t == "date",
+                    "list": bool(f.get("list"))})
+    return out
+
+
+@app.post("/api/types")
+def create_type(data: TypeIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    slug = re.sub(r"[^a-z0-9]+", "-", data.name.lower()).strip("-")[:50] or "type"
+    if db.scalar(select(RecordType).where(RecordType.slug == slug)):
+        slug += "-" + secrets.token_hex(2)
+    t = RecordType(slug=slug, name=data.name, icon=data.icon, fields=_clean_fields(data.fields), sort=data.sort)
+    db.add(t)
+    db.commit()
+    audit(db, request, u, "create", "type", t.id, detail=t.name)
+    db.commit()
+    return type_out(t)
+
+
+@app.put("/api/types/{tid}")
+def update_type(tid: int, data: TypeIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    t = get_or_404(db, RecordType, tid)
+    if t.builtin:
+        raise HTTPException(400, "Built-in types are managed by RhinoDocs. Create a custom type instead.")
+    t.name, t.icon, t.fields, t.sort = data.name, data.icon, _clean_fields(data.fields), data.sort
+    audit(db, request, u, "update", "type", t.id, detail=t.name)
+    db.commit()
+    return type_out(t)
+
+
+@app.delete("/api/types/{tid}")
+def delete_type(tid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    t = get_or_404(db, RecordType, tid)
+    if t.builtin:
+        raise HTTPException(400, "Built-in types cannot be deleted")
+    if db.scalar(select(func.count(Record.id)).where(Record.type_id == tid)):
+        raise HTTPException(400, "Type still has records")
+    db.delete(t)
+    audit(db, request, u, "delete", "type", tid, detail=t.name)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- records
+class RecordIn(BaseModel):
+    org_id: int
+    type: str  # slug
+    name: str
+    data: dict[str, Any] = {}
+    tags: str = ""
+    archived: bool = False
+
+
+def record_out(r, t=None, org=None):
+    d = {"id": r.id, "org_id": r.org_id, "type_id": r.type_id, "name": r.name, "data": r.data or {}, "tags": r.tags,
+         "archived": r.archived, "source": r.source, "created": iso(r.created), "updated": iso(r.updated),
+         "updated_by": r.updated_by}
+    if t:
+        d["type"] = t.slug
+        d["type_name"] = t.name
+        d["icon"] = t.icon
+    if org:
+        d["org_name"] = org.name
+    return d
+
+
+def _validate(t: RecordType, data: dict) -> dict:
+    keys = {f["key"]: f for f in t.fields}
+    clean = {}
+    for k, v in (data or {}).items():
+        if k not in keys:
+            continue
+        f = keys[k]
+        if f["type"] == "date" and v:
+            try:
+                date.fromisoformat(str(v)[:10])
+                v = str(v)[:10]
+            except ValueError:
+                raise HTTPException(400, f"{f['label']}: invalid date")
+        if f["type"] == "bool":
+            v = bool(v)
+        clean[k] = v
+    return clean
+
+
+@app.get("/api/records")
+def list_records(org_id: Optional[int] = None, type: Optional[str] = None, q: str = "", archived: bool = False,
+                 u: User = Depends(current_user), db=Depends(get_db)):
+    types = {t.id: t for t in db.scalars(select(RecordType))}
+    stmt = select(Record).where(Record.archived == archived)
+    if org_id:
+        stmt = stmt.where(Record.org_id == org_id)
+    if type:
+        t = next((t for t in types.values() if t.slug == type), None)
+        if not t:
+            raise HTTPException(404, "Unknown type")
+        stmt = stmt.where(Record.type_id == t.id)
+    if q:
+        like = f"%{q.lower()}%"
+        stmt = stmt.where(or_(func.lower(Record.name).like(like), func.lower(cast(Record.data, String)).like(like),
+                              func.lower(Record.tags).like(like)))
+    orgs = {o.id: o for o in db.scalars(select(Organization))}
+    return [record_out(r, types.get(r.type_id), orgs.get(r.org_id)) for r in db.scalars(stmt.order_by(Record.name).limit(2000))]
+
+
+@app.post("/api/records")
+def create_record(data: RecordIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    get_or_404(db, Organization, data.org_id)
+    t = db.scalar(select(RecordType).where(RecordType.slug == data.type))
+    if not t:
+        raise HTTPException(404, "Unknown type")
+    r = Record(org_id=data.org_id, type_id=t.id, name=data.name, data=_validate(t, data.data), tags=data.tags,
+               updated_by=u.email, source="api" if request.headers.get("x-api-key") else "manual")
+    db.add(r)
+    db.commit()
+    audit(db, request, u, "create", t.slug, r.id, r.org_id, r.name)
+    db.commit()
+    return record_out(r, t)
+
+
+@app.get("/api/records/{rid}")
+def get_record(rid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    r = get_or_404(db, Record, rid)
+    return record_out(r, db.get(RecordType, r.type_id), db.get(Organization, r.org_id))
+
+
+@app.put("/api/records/{rid}")
+def update_record(rid: int, data: RecordIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    r = get_or_404(db, Record, rid)
+    t = db.get(RecordType, r.type_id)
+    r.name, r.data, r.tags, r.archived, r.updated_by = data.name, _validate(t, data.data), data.tags, data.archived, u.email
+    r.updated = utcnow()
+    audit(db, request, u, "update", t.slug, r.id, r.org_id, r.name)
+    db.commit()
+    return record_out(r, t)
+
+
+@app.delete("/api/records/{rid}")
+def delete_record(rid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    r = get_or_404(db, Record, rid)
+    _drop_relations(db, "record", rid)
+    db.delete(r)
+    audit(db, request, u, "delete", "record", rid, r.org_id, r.name)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- password vault
+class PasswordIn(BaseModel):
+    org_id: int
+    name: str
+    category: str = "General"
+    username: str = ""
+    password: Optional[str] = None  # omit on update to keep existing
+    url: str = ""
+    notes: str = ""
+    rotate_days: int = 0
+
+
+def pw_out(p, org=None):
+    due = None
+    if p.rotate_days:
+        due = (p.rotated_at + timedelta(days=p.rotate_days)).date().isoformat()
+    d = {"id": p.id, "org_id": p.org_id, "name": p.name, "category": p.category, "username": p.username, "url": p.url,
+         "rotate_days": p.rotate_days, "rotated_at": iso(p.rotated_at), "rotation_due": due,
+         "overdue": bool(due and due < date.today().isoformat()), "updated": iso(p.updated), "updated_by": p.updated_by}
+    if org:
+        d["org_name"] = org.name
+    return d
+
+
+@app.get("/api/passwords")
+def list_passwords(org_id: Optional[int] = None, q: str = "", u: User = Depends(current_user), db=Depends(get_db)):
+    stmt = select(Password)
+    if org_id:
+        stmt = stmt.where(Password.org_id == org_id)
+    if q:
+        like = f"%{q.lower()}%"
+        stmt = stmt.where(or_(func.lower(Password.name).like(like), func.lower(Password.username).like(like),
+                              func.lower(Password.url).like(like), func.lower(Password.category).like(like)))
+    orgs = {o.id: o for o in db.scalars(select(Organization))}
+    return [pw_out(p, orgs.get(p.org_id)) for p in db.scalars(stmt.order_by(Password.name))]
+
+
+@app.post("/api/passwords")
+def create_password(data: PasswordIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    get_or_404(db, Organization, data.org_id)
+    p = Password(org_id=data.org_id, name=data.name, category=data.category, username=data.username,
+                 secret_enc=encrypt(data.password or ""), url=data.url, notes_enc=encrypt(data.notes),
+                 rotate_days=data.rotate_days, updated_by=u.email)
+    db.add(p)
+    db.commit()
+    audit(db, request, u, "create", "password", p.id, p.org_id, p.name)
+    db.commit()
+    return pw_out(p)
+
+
+@app.put("/api/passwords/{pid}")
+def update_password(pid: int, data: PasswordIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = get_or_404(db, Password, pid)
+    p.name, p.category, p.username, p.url, p.rotate_days = data.name, data.category, data.username, data.url, data.rotate_days
+    p.notes_enc = encrypt(data.notes)
+    if data.password is not None and data.password != "":
+        if decrypt(p.secret_enc) != data.password:
+            p.rotated_at = utcnow()
+        p.secret_enc = encrypt(data.password)
+    p.updated_by, p.updated = u.email, utcnow()
+    audit(db, request, u, "update", "password", p.id, p.org_id, p.name)
+    db.commit()
+    return pw_out(p)
+
+
+@app.post("/api/passwords/{pid}/reveal")
+def reveal_password(pid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = get_or_404(db, Password, pid)
+    audit(db, request, u, "reveal", "password", p.id, p.org_id, p.name)
+    db.commit()
+    return {"password": decrypt(p.secret_enc), "notes": decrypt(p.notes_enc) if p.notes_enc else ""}
+
+
+@app.delete("/api/passwords/{pid}")
+def delete_password(pid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = get_or_404(db, Password, pid)
+    _drop_relations(db, "password", pid)
+    db.delete(p)
+    audit(db, request, u, "delete", "password", pid, p.org_id, p.name)
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/generate-password")
+def gen_password(length: int = 24, u: User = Depends(current_user)):
+    import string
+    alphabet = string.ascii_letters + string.digits + "!@#$%^&*-_=+?"
+    length = max(12, min(length, 128))
+    while True:
+        pw = "".join(secrets.choice(alphabet) for _ in range(length))
+        if any(c.islower() for c in pw) and any(c.isupper() for c in pw) and any(c.isdigit() for c in pw):
+            return {"password": pw}
+
+
+# --------------------------------------------------------------------------- documents
+class DocIn(BaseModel):
+    org_id: Optional[int] = None  # None = global knowledge base
+    title: str
+    folder: str = "General"
+    body: str = ""
+    tags: str = ""
+    review_days: int = 0
+
+
+def doc_out(d, full=True, org=None):
+    limit = d.review_days or STALE_DOC_DAYS
+    out = {"id": d.id, "org_id": d.org_id, "title": d.title, "folder": d.folder, "tags": d.tags,
+           "review_days": d.review_days, "created": iso(d.created), "updated": iso(d.updated),
+           "reviewed": iso(d.reviewed), "updated_by": d.updated_by,
+           "stale": (utcnow() - max(d.reviewed, d.updated)).days > limit}
+    if full:
+        out["body"] = d.body
+    if org:
+        out["org_name"] = org.name
+    return out
+
+
+@app.get("/api/documents")
+def list_docs(org_id: Optional[int] = None, scope: str = "", q: str = "", u: User = Depends(current_user), db=Depends(get_db)):
+    stmt = select(Document)
+    if org_id:
+        stmt = stmt.where(Document.org_id == org_id)
+    elif scope == "global":
+        stmt = stmt.where(Document.org_id.is_(None))
+    if q:
+        like = f"%{q.lower()}%"
+        stmt = stmt.where(or_(func.lower(Document.title).like(like), func.lower(Document.body).like(like),
+                              func.lower(Document.tags).like(like)))
+    orgs = {o.id: o for o in db.scalars(select(Organization))}
+    return [doc_out(d, False, orgs.get(d.org_id)) for d in db.scalars(stmt.order_by(Document.folder, Document.title))]
+
+
+@app.post("/api/documents")
+def create_doc(data: DocIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    if data.org_id:
+        get_or_404(db, Organization, data.org_id)
+    d = Document(**data.model_dump(), updated_by=u.email)
+    db.add(d)
+    db.commit()
+    db.add(DocumentVersion(document_id=d.id, title=d.title, body=d.body, author=u.email))
+    audit(db, request, u, "create", "document", d.id, d.org_id, d.title)
+    db.commit()
+    return doc_out(d)
+
+
+@app.get("/api/documents/{did}")
+def get_doc(did: int, u: User = Depends(current_user), db=Depends(get_db)):
+    d = get_or_404(db, Document, did)
+    return doc_out(d, True, db.get(Organization, d.org_id) if d.org_id else None)
+
+
+@app.put("/api/documents/{did}")
+def update_doc(did: int, data: DocIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    d = get_or_404(db, Document, did)
+    changed = d.body != data.body or d.title != data.title
+    for k, v in data.model_dump().items():
+        setattr(d, k, v)
+    d.updated_by = u.email
+    if changed:
+        d.updated = utcnow()
+        db.add(DocumentVersion(document_id=d.id, title=d.title, body=d.body, author=u.email))
+    audit(db, request, u, "update", "document", d.id, d.org_id, d.title)
+    db.commit()
+    return doc_out(d)
+
+
+@app.post("/api/documents/{did}/reviewed")
+def mark_reviewed(did: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    d = get_or_404(db, Document, did)
+    d.reviewed = utcnow()
+    audit(db, request, u, "reviewed", "document", d.id, d.org_id, d.title)
+    db.commit()
+    return doc_out(d)
+
+
+@app.get("/api/documents/{did}/versions")
+def doc_versions(did: int, u: User = Depends(current_user), db=Depends(get_db)):
+    return [{"id": v.id, "title": v.title, "body": v.body, "created": iso(v.created), "author": v.author}
+            for v in db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == did)
+                                .order_by(DocumentVersion.created.desc()))]
+
+
+@app.delete("/api/documents/{did}")
+def delete_doc(did: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    d = get_or_404(db, Document, did)
+    for v in db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == did)):
+        db.delete(v)
+    _drop_relations(db, "document", did)
+    db.delete(d)
+    audit(db, request, u, "delete", "document", did, d.org_id, d.title)
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- relations
+KINDS = {"record": Record, "password": Password, "document": Document, "org": Organization}
+
+
+class RelIn(BaseModel):
+    a_kind: str
+    a_id: int
+    b_kind: str
+    b_id: int
+    note: str = ""
+
+
+def _label(db, kind, oid):
+    obj = db.get(KINDS[kind], oid)
+    if not obj:
+        return None
+    if kind == "record":
+        t = db.get(RecordType, obj.type_id)
+        return {"kind": kind, "id": oid, "label": obj.name, "sub": t.name if t else "", "icon": t.icon if t else "box"}
+    if kind == "password":
+        return {"kind": kind, "id": oid, "label": obj.name, "sub": "Password", "icon": "key-round"}
+    if kind == "document":
+        return {"kind": kind, "id": oid, "label": obj.title, "sub": "Document", "icon": "file-text"}
+    return {"kind": kind, "id": oid, "label": obj.name, "sub": "Organization", "icon": "building-2"}
+
+
+def _drop_relations(db, kind, oid):
+    for r in db.scalars(select(Relation).where(or_((Relation.a_kind == kind) & (Relation.a_id == oid),
+                                                   (Relation.b_kind == kind) & (Relation.b_id == oid)))):
+        db.delete(r)
+
+
+@app.get("/api/relations")
+def get_relations(kind: str, id: int, u: User = Depends(current_user), db=Depends(get_db)):
+    out = []
+    for r in db.scalars(select(Relation).where(or_((Relation.a_kind == kind) & (Relation.a_id == id),
+                                                   (Relation.b_kind == kind) & (Relation.b_id == id)))):
+        other = (r.b_kind, r.b_id) if (r.a_kind, r.a_id) == (kind, id) else (r.a_kind, r.a_id)
+        lab = _label(db, *other)
+        if lab:
+            lab.update({"relation_id": r.id, "note": r.note})
+            out.append(lab)
+    # Reverse "ref" fields: records whose data points at this record
+    if kind == "record":
+        for rec in db.scalars(select(Record).where(cast(Record.data, String).like(f"%{id}%"))):
+            t = db.get(RecordType, rec.type_id)
+            for f in t.fields:
+                if f["type"] == "ref" and str((rec.data or {}).get(f["key"], "")) == str(id):
+                    out.append({"kind": "record", "id": rec.id, "label": rec.name, "sub": f"{t.name} ({f['label']})",
+                                "icon": t.icon, "relation_id": None, "note": "via field"})
+    return out
+
+
+@app.post("/api/relations")
+def add_relation(data: RelIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    if data.a_kind not in KINDS or data.b_kind not in KINDS:
+        raise HTTPException(400, "Bad kind")
+    if not _label(db, data.a_kind, data.a_id) or not _label(db, data.b_kind, data.b_id):
+        raise HTTPException(404, "Object not found")
+    r = Relation(**data.model_dump())
+    db.add(r)
+    audit(db, request, u, "link", data.a_kind, data.a_id, detail=f"{data.b_kind}:{data.b_id}")
+    db.commit()
+    return {"id": r.id}
+
+
+@app.delete("/api/relations/{rid}")
+def del_relation(rid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    r = get_or_404(db, Relation, rid)
+    db.delete(r)
+    audit(db, request, u, "unlink", r.a_kind, r.a_id, detail=f"{r.b_kind}:{r.b_id}")
+    db.commit()
+    return {"ok": True}
+
+
+# --------------------------------------------------------------------------- search
+@app.get("/api/search")
+def search(q: str, u: User = Depends(current_user), db=Depends(get_db)):
+    q = q.strip()
+    if len(q) < 2:
+        return []
+    like = f"%{q.lower()}%"
+    orgs = {o.id: o for o in db.scalars(select(Organization))}
+    types = {t.id: t for t in db.scalars(select(RecordType))}
+    res = []
+    for o in orgs.values():
+        if q.lower() in o.name.lower() or q.lower() in (o.short_name or "").lower():
+            res.append({"kind": "org", "id": o.id, "label": o.name, "sub": o.org_type, "icon": "building-2"})
+    for r in db.scalars(select(Record).where(or_(func.lower(Record.name).like(like), func.lower(cast(Record.data, String)).like(like),
+                                                 func.lower(Record.tags).like(like))).limit(60)):
+        t = types.get(r.type_id)
+        match = next((f"{f['label']}: {r.data.get(f['key'])}" for f in t.fields
+                      if q.lower() in str((r.data or {}).get(f["key"], "")).lower()), "") if t else ""
+        res.append({"kind": "record", "id": r.id, "label": r.name, "icon": t.icon if t else "box",
+                    "sub": f"{t.name if t else ''} · {orgs[r.org_id].name if r.org_id in orgs else ''}" + (f" · {match}" if match else ""),
+                    "archived": r.archived})
+    for p in db.scalars(select(Password).where(or_(func.lower(Password.name).like(like), func.lower(Password.username).like(like),
+                                                   func.lower(Password.url).like(like))).limit(30)):
+        res.append({"kind": "password", "id": p.id, "label": p.name, "icon": "key-round",
+                    "sub": f"Password · {p.username} · {orgs[p.org_id].name if p.org_id in orgs else ''}"})
+    for d in db.scalars(select(Document).where(or_(func.lower(Document.title).like(like), func.lower(Document.body).like(like),
+                                                   func.lower(Document.tags).like(like))).limit(30)):
+        res.append({"kind": "document", "id": d.id, "label": d.title, "icon": "file-text",
+                    "sub": f"Document · {orgs[d.org_id].name if d.org_id in orgs else 'Global KB'} · {d.folder}"})
+    return res
+
+
+# --------------------------------------------------------------------------- health / expirations / dashboard
+def expirations(db, org_id=None, days=EXPIRY_WARN_DAYS):
+    types = {t.id: t for t in db.scalars(select(RecordType))}
+    orgs = {o.id: o for o in db.scalars(select(Organization))}
+    today = date.today()
+    stmt = select(Record).where(Record.archived == False)  # noqa: E712
+    if org_id:
+        stmt = stmt.where(Record.org_id == org_id)
+    out = []
+    for r in db.scalars(stmt):
+        t = types.get(r.type_id)
+        for f in (t.fields if t else []):
+            if f.get("expiry") and (r.data or {}).get(f["key"]):
+                try:
+                    d = date.fromisoformat(str(r.data[f["key"]])[:10])
+                except ValueError:
+                    continue
+                left = (d - today).days
+                if left <= days:
+                    out.append({"record_id": r.id, "name": r.name, "type": t.name, "icon": t.icon, "field": f["label"],
+                                "date": d.isoformat(), "days_left": left, "org_id": r.org_id,
+                                "org_name": orgs[r.org_id].name if r.org_id in orgs else ""})
+    return sorted(out, key=lambda x: x["days_left"])
+
+
+CORE_TYPES = ["contact", "location", "network", "configuration", "backup", "internet"]
+
+
+def org_health(db, org_id):
+    """Documentation health score (0-100) with actionable findings."""
+    types = {t.id: t for t in db.scalars(select(RecordType))}
+    recs = db.scalars(select(Record).where(Record.org_id == org_id, Record.archived == False)).all()  # noqa: E712
+    findings = []
+    # 1. Completeness of required fields (30)
+    incomplete = []
+    for r in recs:
+        t = types.get(r.type_id)
+        miss = [f["label"] for f in (t.fields if t else []) if f.get("required") and not (r.data or {}).get(f["key"])]
+        if miss:
+            incomplete.append((r, miss))
+    completeness = 1 - len(incomplete) / len(recs) if recs else 0
+    for r, miss in incomplete[:10]:
+        findings.append({"severity": "low", "text": f"{r.name}: missing {', '.join(m.lower() for m in miss)}", "kind": "record", "id": r.id})
+    # 2. Coverage of core documentation areas (25)
+    present = {types[r.type_id].slug for r in recs if r.type_id in types}
+    missing_core = [s for s in CORE_TYPES if s not in present]
+    names = {t.slug: t.name for t in types.values()}
+    for s in missing_core:
+        findings.append({"severity": "medium", "text": f"No {' '.join(w if w.isupper() else w.lower() for w in names.get(s, s).split())} documented", "kind": "type", "id": s})
+    coverage = 1 - len(missing_core) / len(CORE_TYPES)
+    # 3. Documents fresh (15)
+    docs = db.scalars(select(Document).where(Document.org_id == org_id)).all()
+    stale = [d for d in docs if doc_out(d, False)["stale"]]
+    if not docs:
+        findings.append({"severity": "medium", "text": "No documents or runbooks yet", "kind": "documents"})
+    for d in stale[:10]:
+        findings.append({"severity": "low", "text": f"Document '{d.title}' is overdue for review", "kind": "document", "id": d.id})
+    doc_score = (1 - len(stale) / len(docs)) if docs else 0
+    # 4. Passwords rotation (15)
+    pws = db.scalars(select(Password).where(Password.org_id == org_id)).all()
+    overdue = [p for p in pws if pw_out(p)["overdue"]]
+    for p in overdue[:10]:
+        findings.append({"severity": "high", "text": f"Password '{p.name}' is overdue for rotation", "kind": "password", "id": p.id})
+    pw_score = (1 - len(overdue) / len(pws)) if pws else 0.5
+    # 5. Expirations (15)
+    exp = expirations(db, org_id, 30)
+    expired = [e for e in exp if e["days_left"] < 0]
+    for e in exp[:10]:
+        sev = "high" if e["days_left"] < 0 else "medium"
+        d = e["days_left"]
+        msg = f"{e['name']}: {e['field'].lower()} {e['date']} ({str(-d) + ' days ago' if d < 0 else 'in ' + str(d) + ' days'})"
+        findings.append({"severity": sev, "text": msg, "kind": "record", "id": e["record_id"]})
+    tracked = sum(1 for r in recs for f in (types[r.type_id].fields if r.type_id in types else []) if f.get("expiry") and (r.data or {}).get(f["key"]))
+    exp_score = 1 - (len(expired) / tracked) if tracked else 1
+    score = round(completeness * 30 + coverage * 25 + doc_score * 15 + pw_score * 15 + exp_score * 15)
+    if not recs and not docs and not pws:
+        score = 0
+    order = {"high": 0, "medium": 1, "low": 2}
+    return {"score": score, "findings": sorted(findings, key=lambda f: order[f["severity"]]),
+            "parts": {"completeness": round(completeness * 100), "coverage": round(coverage * 100),
+                      "documents": round(doc_score * 100), "passwords": round(pw_score * 100), "expirations": round(exp_score * 100)}}
+
+
+@app.get("/api/dashboard")
+def dashboard(u: User = Depends(current_user), db=Depends(get_db)):
+    orgs = db.scalars(select(Organization).order_by(Organization.name)).all()
+    orgmap = {o.id: o.name for o in orgs}
+    pws = db.scalars(select(Password)).all()
+    docs = db.scalars(select(Document)).all()
+    recent = db.scalars(select(Audit).where(Audit.action.in_(["create", "update", "delete", "reveal", "reviewed"]))
+                        .order_by(Audit.ts.desc()).limit(25)).all()
+    return {
+        "totals": {"organizations": len(orgs),
+                   "records": db.scalar(select(func.count(Record.id)).where(Record.archived == False)),  # noqa: E712
+                   "passwords": len(pws), "documents": len(docs)},
+        "expirations": expirations(db),
+        "rotation_due": [pw_out(p) | {"org_name": orgmap.get(p.org_id, "")} for p in pws if pw_out(p)["overdue"]],
+        "stale_docs": [doc_out(d, False) | {"org_name": orgmap.get(d.org_id, "Global KB")} for d in docs if doc_out(d, False)["stale"]][:25],
+        "health": sorted([{"org_id": o.id, "name": o.name, "score": org_health(db, o.id)["score"]} for o in orgs], key=lambda x: x["score"]),
+        "recent": [{"ts": iso(a.ts), "user": a.user, "action": a.action, "kind": a.kind, "obj_id": a.obj_id,
+                    "detail": a.detail, "org_name": orgmap.get(a.org_id, "")} for a in recent],
+    }
+
+
+@app.get("/api/audit")
+def audit_log(limit: int = 200, org_id: Optional[int] = None, action: str = "", u: User = Depends(admin), db=Depends(get_db)):
+    stmt = select(Audit)
+    if org_id:
+        stmt = stmt.where(Audit.org_id == org_id)
+    if action:
+        stmt = stmt.where(Audit.action == action)
+    return [{"ts": iso(a.ts), "user": a.user, "action": a.action, "kind": a.kind, "obj_id": a.obj_id, "org_id": a.org_id,
+             "detail": a.detail, "ip": a.ip} for a in db.scalars(stmt.order_by(Audit.ts.desc()).limit(min(limit, 2000)))]
+
+
+# --------------------------------------------------------------------------- exports
+@app.get("/api/orgs/{oid}/export.md", response_class=PlainTextResponse)
+def export_markdown(oid: int, request: Request, u: User = Depends(current_user), db=Depends(get_db)):
+    """IT Environment Handbook for one organization (no secrets)."""
+    o = get_or_404(db, Organization, oid)
+    types = db.scalars(select(RecordType).order_by(RecordType.sort)).all()
+    recs = db.scalars(select(Record).where(Record.org_id == oid, Record.archived == False).order_by(Record.name)).all()  # noqa: E712
+    names = {r.id: r.name for r in recs}
+    h = org_health(db, oid)
+    L = [f"# {o.name} - IT Environment Handbook", "",
+         f"_Generated by {APP_NAME} on {utcnow():%Y-%m-%d %H:%M} UTC · Documentation health: {h['score']}/100_", ""]
+    if o.description:
+        L += [o.description, ""]
+    if o.quick_notes:
+        L += ["## Quick Notes", "", o.quick_notes, ""]
+    for t in types:
+        rows = [r for r in recs if r.type_id == t.id]
+        if not rows:
+            continue
+        L += [f"## {t.name}", ""]
+        for r in rows:
+            L += [f"### {r.name}", ""]
+            for f in t.fields:
+                v = (r.data or {}).get(f["key"])
+                if v in (None, "", False):
+                    continue
+                if f["type"] == "ref":
+                    v = names.get(int(v), v) if str(v).isdigit() else v
+                if f["type"] == "bool":
+                    v = "Yes"
+                if f["type"] == "textarea":
+                    L += [f"**{f['label']}:**", "", str(v), ""]
+                else:
+                    L.append(f"- **{f['label']}:** {v}")
+            L.append("")
+    pws = db.scalars(select(Password).where(Password.org_id == oid).order_by(Password.category, Password.name)).all()
+    if pws:
+        L += ["## Credentials Index (secrets stored in vault only)", "", "| Name | Category | Username | URL |", "|---|---|---|---|"]
+        L += [f"| {p.name} | {p.category} | {p.username} | {p.url} |" for p in pws]
+        L.append("")
+    for d in db.scalars(select(Document).where(Document.org_id == oid).order_by(Document.folder, Document.title)):
+        L += [f"## Procedure: {d.title}", f"_Folder: {d.folder} · Updated {d.updated:%Y-%m-%d} by {d.updated_by}_", "", d.body, ""]
+    audit(db, request, u, "export", "org", oid, oid, "markdown")
+    db.commit()
+    return PlainTextResponse("\n".join(L), headers={"Content-Disposition": f'attachment; filename="{re.sub(r"[^A-Za-z0-9_-]+", "_", o.name)}_Handbook.md"'})
+
+
+@app.get("/api/backup")
+def full_backup(request: Request, include_secrets: bool = False, u: User = Depends(admin), db=Depends(get_db)):
+    """JSON export of everything. Secrets are only included (decrypted) when explicitly requested."""
+    def rows(model, fn):
+        return [fn(x) for x in db.scalars(select(model))]
+    data = {
+        "app": APP_NAME, "version": VERSION, "exported": iso(utcnow()),
+        "organizations": rows(Organization, org_out),
+        "types": rows(RecordType, type_out),
+        "records": rows(Record, record_out),
+        "documents": rows(Document, doc_out),
+        "relations": rows(Relation, lambda r: {"a_kind": r.a_kind, "a_id": r.a_id, "b_kind": r.b_kind, "b_id": r.b_id, "note": r.note}),
+        "passwords": rows(Password, lambda p: pw_out(p) | ({"password": decrypt(p.secret_enc), "notes": decrypt(p.notes_enc)} if include_secrets else {})),
+    }
+    audit(db, request, u, "backup", "system", detail=f"include_secrets={include_secrets}")
+    db.commit()
+    return JSONResponse(data, headers={"Content-Disposition": f'attachment; filename="rhinodocs-backup-{date.today()}.json"'})
+
+
+# --------------------------------------------------------------------------- integrations
+@app.get("/api/integrations")
+def integrations_status(u: User = Depends(current_user)):
+    return integrations.status()
+
+
+class SyncIn(BaseModel):
+    create_orgs: bool = True
+
+
+@app.post("/api/integrations/{name}/sync")
+def integrations_sync(name: str, data: SyncIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    if name not in ("snipeit", "tacticalrmm"):
+        raise HTTPException(404, "Unknown integration")
+    try:
+        result = integrations.sync(db, name, data.create_orgs, u.email)
+    except integrations.IntegrationError as e:
+        raise HTTPException(400, str(e))
+    audit(db, request, u, "sync", name, detail=json.dumps(result)[:500])
+    db.commit()
+    return result
+
+
+# --------------------------------------------------------------------------- health & UI
+@app.get("/health")
+def health():
+    return {"status": "ok", "version": VERSION}
+
+
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(STATIC, "index.html"))

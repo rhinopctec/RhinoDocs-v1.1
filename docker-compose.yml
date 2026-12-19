@@ -1,0 +1,36 @@
+services:
+  rhinodocs:
+    build: .
+    image: rhinopctec/rhinodocs:1.1.0
+    container_name: rhinodocs
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8080:8080"          # change the left side if 8080 is taken; remove if only reached via Cloudflare tunnel
+    volumes:
+      - rhinodocs_data:/data # database + vault key + backups
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+volumes:
+  rhinodocs_data:
+
+# --- Optional: PostgreSQL instead of SQLite (for many techs / heavy use) ---
+# 1. Uncomment the block below.
+# 2. In .env set: DATABASE_URL=postgresql+psycopg://rhinodocs:CHANGE_ME@rhinodocs-db:5432/rhinodocs
+#
+#  rhinodocs-db:
+#    image: postgres:16-alpine
+#    container_name: rhinodocs-db
+#    restart: unless-stopped
+#    environment:
+#      POSTGRES_DB: rhinodocs
+#      POSTGRES_USER: rhinodocs
+#      POSTGRES_PASSWORD: CHANGE_ME
+#    volumes:
+#      - rhinodocs_pg:/var/lib/postgresql/data
+#
+# and add `rhinodocs_pg:` under volumes:
