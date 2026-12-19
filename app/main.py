@@ -14,14 +14,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, or_, select
 
-from . import integrations, totp
-from .core import (APP_NAME, COOKIE_SECURE, EXPIRY_WARN_DAYS, STALE_DOC_DAYS, ApiKey, Audit, Base,
-                   Document, DocumentVersion, Organization, Password, Record, RecordType, Relation,
-                   SessionLocal, SessionToken, User, UserTotp, check_pw, decrypt, encrypt, engine,
-                   hash_pw, new_session_token, session_expiry, sha, utcnow)
+from . import alerts, connectors, integrations, sync, totp
+from .alerts import expirations
+from .core import (APP_NAME, COOKIE_SECURE, STALE_DOC_DAYS, ApiKey, Audit, Base, Connection,
+                   Document, DocumentVersion, ExternalLink, Organization, Password, Record, RecordType,
+                   Relation, SessionLocal, SessionToken, Ticket, User, UserTotp, check_pw, decrypt,
+                   encrypt, engine, get_setting, hash_pw, new_session_token, put_setting,
+                   session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -43,6 +45,7 @@ def startup():
         if email and pw and not db.scalar(select(func.count(User.id))):
             db.add(User(email=email.lower(), name="Administrator", pw_hash=hash_pw(pw), role="admin"))
             db.commit()
+    sync.start_scheduler()
 
 
 @app.middleware("http")
@@ -487,6 +490,8 @@ def get_org(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
     d["counts"]["documents"] = db.scalar(select(func.count(Document.id)).where(Document.org_id == oid))
     d["health"] = org_health(db, oid)
     d["expirations"] = expirations(db, oid)
+    d["tickets"] = [{"number": t.number, "title": t.title, "state": t.state, "priority": t.priority, "url": t.url, "updated": t.updated}
+                    for t in db.scalars(select(Ticket).where(Ticket.org_id == oid).order_by(Ticket.updated.desc()))]
     return d
 
 
@@ -503,9 +508,15 @@ def update_org(oid: int, data: OrgIn, request: Request, u: User = Depends(editor
 @app.delete("/api/orgs/{oid}")
 def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
     o = get_or_404(db, Organization, oid)
-    for m in (Record, Password, Document):
+    for m, kind in ((Record, "record"), (Password, "password"), (Document, "document")):
         for x in db.scalars(select(m).where(m.org_id == oid)):
+            for link in db.scalars(select(ExternalLink).where(ExternalLink.kind == kind, ExternalLink.obj_id == x.id)):
+                db.delete(link)
             db.delete(x)
+    for t in db.scalars(select(Ticket).where(Ticket.org_id == oid)):
+        db.delete(t)
+    for c in db.scalars(select(Connection).where(Connection.org_id == oid)):
+        sync.forget(db, c)  # otherwise it would start filling other organizations
     db.delete(o)
     audit(db, request, u, "delete", "org", oid, oid, o.name)
     db.commit()
@@ -661,7 +672,13 @@ def create_record(data: RecordIn, request: Request, u: User = Depends(editor), d
 @app.get("/api/records/{rid}")
 def get_record(rid: int, u: User = Depends(current_user), db=Depends(get_db)):
     r = get_or_404(db, Record, rid)
-    return record_out(r, db.get(RecordType, r.type_id), db.get(Organization, r.org_id))
+    d = record_out(r, db.get(RecordType, r.type_id), db.get(Organization, r.org_id))
+    conns = {c.id: c for c in db.scalars(select(Connection))}
+    d["links"] = [{"service": conns[x.connection_id].name, "kind": conns[x.connection_id].kind, "state": x.state, "detail": x.detail,
+                   "url": x.url, "seen": iso(x.seen)}
+                  for x in db.scalars(select(ExternalLink).where(ExternalLink.kind == "record", ExternalLink.obj_id == rid))
+                  if x.connection_id in conns]
+    return d
 
 
 @app.put("/api/records/{rid}")
@@ -679,6 +696,7 @@ def update_record(rid: int, data: RecordIn, request: Request, u: User = Depends(
 def delete_record(rid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
     r = get_or_404(db, Record, rid)
     _drop_relations(db, "record", rid)
+    _drop_links(db, "record", rid)
     db.delete(r)
     audit(db, request, u, "delete", "record", rid, r.org_id, r.name)
     db.commit()
@@ -762,6 +780,7 @@ def reveal_password(pid: int, request: Request, u: User = Depends(editor), db=De
 def delete_password(pid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
     p = get_or_404(db, Password, pid)
     _drop_relations(db, "password", pid)
+    _drop_links(db, "password", pid)
     db.delete(p)
     audit(db, request, u, "delete", "password", pid, p.org_id, p.name)
     db.commit()
@@ -870,6 +889,7 @@ def doc_versions(did: int, u: User = Depends(current_user), db=Depends(get_db)):
 @app.delete("/api/documents/{did}")
 def delete_doc(did: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
     d = get_or_404(db, Document, did)
+    _drop_links(db, "document", did)
     for v in db.scalars(select(DocumentVersion).where(DocumentVersion.document_id == did)):
         db.delete(v)
     _drop_relations(db, "document", did)
@@ -903,6 +923,12 @@ def _label(db, kind, oid):
     if kind == "document":
         return {"kind": kind, "id": oid, "label": obj.title, "sub": "Document", "icon": "file-text"}
     return {"kind": kind, "id": oid, "label": obj.name, "sub": "Organization", "icon": "building-2"}
+
+
+def _drop_links(db, kind, oid):
+    """Keep the link but empty it, so the next sync does not bring the item back."""
+    for x in db.scalars(select(ExternalLink).where(ExternalLink.kind == kind, ExternalLink.obj_id == oid)):
+        x.obj_id = None
 
 
 def _drop_relations(db, kind, oid):
@@ -987,30 +1013,6 @@ def search(q: str, u: User = Depends(current_user), db=Depends(get_db)):
 
 
 # --------------------------------------------------------------------------- health / expirations / dashboard
-def expirations(db, org_id=None, days=EXPIRY_WARN_DAYS):
-    types = {t.id: t for t in db.scalars(select(RecordType))}
-    orgs = {o.id: o for o in db.scalars(select(Organization))}
-    today = date.today()
-    stmt = select(Record).where(Record.archived == False)  # noqa: E712
-    if org_id:
-        stmt = stmt.where(Record.org_id == org_id)
-    out = []
-    for r in db.scalars(stmt):
-        t = types.get(r.type_id)
-        for f in (t.fields if t else []):
-            if f.get("expiry") and (r.data or {}).get(f["key"]):
-                try:
-                    d = date.fromisoformat(str(r.data[f["key"]])[:10])
-                except ValueError:
-                    continue
-                left = (d - today).days
-                if left <= days:
-                    out.append({"record_id": r.id, "name": r.name, "type": t.name, "icon": t.icon, "field": f["label"],
-                                "date": d.isoformat(), "days_left": left, "org_id": r.org_id,
-                                "org_name": orgs[r.org_id].name if r.org_id in orgs else ""})
-    return sorted(out, key=lambda x: x["days_left"])
-
-
 CORE_TYPES = ["contact", "location", "network", "configuration", "backup", "internet"]
 
 
@@ -1023,7 +1025,9 @@ def org_health(db, org_id):
     incomplete = []
     for r in recs:
         t = types.get(r.type_id)
-        miss = [f["label"] for f in (t.fields if t else []) if f.get("required") and not (r.data or {}).get(f["key"])]
+        virtual = (r.data or {}).get("kind") == "Virtual Machine"  # has no serial number
+        miss = [f["label"] for f in (t.fields if t else []) if f.get("required") and not (r.data or {}).get(f["key"])
+                and not (virtual and f["key"] == "serial")]
         if miss:
             incomplete.append((r, miss))
     completeness = 1 - len(incomplete) / len(recs) if recs else 0
@@ -1169,8 +1173,25 @@ def full_backup(request: Request, include_secrets: bool = False, u: User = Depen
 
 # --------------------------------------------------------------------------- integrations
 @app.get("/api/integrations")
-def integrations_status(u: User = Depends(current_user)):
-    return integrations.status()
+def integrations_status(u: User = Depends(current_user), db=Depends(get_db)):
+    env = get_setting(db, "env_sync") or {}
+    st = integrations.status()
+    for k in st:
+        st[k] |= {x: (env.get(k) or {}).get(x) for x in ("last_run", "last_ok", "error")}
+    return st | {"schedule": {"interval": env.get("interval") or 0, "create_orgs": env.get("create_orgs", True)}}
+
+
+class EnvSyncIn(BaseModel):
+    interval: int = Field(ge=0, le=10080)
+    create_orgs: bool = True
+
+
+@app.put("/api/integrations/schedule")
+def integrations_schedule(data: EnvSyncIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    put_setting(db, "env_sync", (get_setting(db, "env_sync") or {}) | data.model_dump())
+    audit(db, request, u, "update", "integration", detail=f"Snipe-IT and TacticalRMM schedule: every {data.interval} minutes")
+    db.commit()
+    return {"ok": True}
 
 
 class SyncIn(BaseModel):
@@ -1182,12 +1203,200 @@ def integrations_sync(name: str, data: SyncIn, request: Request, u: User = Depen
     if name not in ("snipeit", "tacticalrmm"):
         raise HTTPException(404, "Unknown integration")
     try:
-        result = integrations.sync(db, name, data.create_orgs, u.email)
+        return sync.run_env(name, u.email, data.create_orgs)
     except integrations.IntegrationError as e:
         raise HTTPException(400, str(e))
-    audit(db, request, u, "sync", name, detail=json.dumps(result)[:500])
+
+
+class ConnectionIn(BaseModel):
+    kind: str = ""
+    name: str = Field(min_length=1, max_length=200)
+    org_id: Optional[int] = None
+    settings: dict[str, Any] = {}  # blank secrets keep the saved value
+    interval: int = Field(0, ge=0, le=10080)
+    create_orgs: bool = False
+    create_items: bool = True
+
+
+def connection_out(c):
+    spec = connectors.CATALOG[c.kind]
+    return {"id": c.id, "kind": c.kind, "service": spec["name"], "name": c.name, "org_id": c.org_id, "settings": c.settings,
+            "interval": c.interval, "create_orgs": c.create_orgs, "create_items": c.create_items, "last_run": iso(c.last_run),
+            "last_ok": iso(c.last_ok), "last_result": c.last_result, "last_error": c.last_error, "once": spec["once"],
+            "running": str(c.id) in sync.running}
+
+
+def _fill_connection(db, c, data: ConnectionIn, saved: dict):
+    spec = connectors.CATALOG[c.kind]
+    if data.org_id:
+        get_or_404(db, Organization, data.org_id)
+    elif data.create_items and not spec["by_name"]:
+        raise HTTPException(400, f"Choose an organization. {spec['name']} doesn't say which client each item belongs to.")
+    plain, hidden = {}, {}
+    for f in spec["fields"]:
+        v = str(data.settings.get(f["key"]) or "")
+        v = v if f["secret"] else v.strip()
+        if f["key"] == "url":
+            v = v.rstrip("/")
+            if not re.match(r"https?://[^/\s]+", v):
+                raise HTTPException(400, "The address must start with https:// or http://")
+        if f["options"] and v not in f["options"]:
+            raise HTTPException(400, f"Choose a {f['label'].lower()}")
+        (hidden if f["secret"] else plain)[f["key"]] = v
+    if spec["self_hosted"]:
+        plain["verify_tls"] = data.settings.get("verify_tls") is not False
+        # Never send a saved key to a different server than the one it was entered for
+        if saved and plain["url"] != (c.settings or {}).get("url") and not all(hidden.values()):
+            raise HTTPException(400, "The address changed, so enter the key or password again.")
+    for f in spec["fields"]:
+        box = hidden if f["secret"] else plain
+        if f["secret"] and not box[f["key"]]:
+            box[f["key"]] = saved.get(f["key"], "")
+        if not box[f["key"]]:
+            raise HTTPException(400, f"{f['label']} is required")
+    c.name, c.org_id, c.settings, c.secrets_enc = data.name.strip(), data.org_id, plain, encrypt(json.dumps(hidden))
+    c.interval = 0 if spec["once"] else data.interval
+    c.create_orgs, c.create_items = data.create_orgs and spec["by_name"], data.create_items
+
+
+@app.get("/api/connections")
+def list_connections(u: User = Depends(admin), db=Depends(get_db)):
+    return {"catalog": {k: {x: v[x] for x in v if x != "pull"} for k, v in connectors.CATALOG.items()},
+            "connections": [connection_out(c) for c in db.scalars(select(Connection).order_by(Connection.name))]}
+
+
+@app.post("/api/connections")
+def create_connection(data: ConnectionIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    if data.kind not in connectors.CATALOG:
+        raise HTTPException(404, "Unknown integration")
+    c = Connection(kind=data.kind, last_result={})
+    _fill_connection(db, c, data, {})
+    db.add(c)
+    db.commit()
+    audit(db, request, u, "create", "integration", c.id, c.org_id, c.name)
+    db.commit()
+    return connection_out(c)
+
+
+@app.put("/api/connections/{cid}")
+def update_connection(cid: int, data: ConnectionIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    c = get_or_404(db, Connection, cid)
+    try:
+        saved = json.loads(decrypt(c.secrets_enc))
+    except ValueError:
+        saved = {}
+    _fill_connection(db, c, data, saved)
+    audit(db, request, u, "update", "integration", cid, c.org_id, c.name)
+    db.commit()
+    return connection_out(c)
+
+
+@app.delete("/api/connections/{cid}")
+def delete_connection(cid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    c = get_or_404(db, Connection, cid)
+    if str(cid) in sync.running:
+        raise HTTPException(409, "This integration is syncing. Try again when it finishes.")
+    sync.forget(db, c)
+    audit(db, request, u, "delete", "integration", cid, detail=c.name)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/connections/{cid}/sync")
+def sync_connection(cid: int, u: User = Depends(admin), db=Depends(get_db)):
+    get_or_404(db, Connection, cid)
+    if not sync.start(cid, u.email):
+        raise HTTPException(409, "This integration is already syncing.")
+    return {"ok": True}
+
+
+class ImportIn(BaseModel):
+    org_id: int  # for logins whose collection does not match an organization
+    data: dict[str, Any]
+
+
+@app.post("/api/import/bitwarden")
+def import_bitwarden(data: ImportIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    fallback = get_or_404(db, Organization, data.org_id)
+    try:
+        result = sync.import_passwords(db, connectors.bitwarden(data.data), fallback)
+    except connectors.ConnectorError as e:
+        raise HTTPException(400, str(e))
+    audit(db, request, u, "import", "password", detail=f"Vaultwarden or Bitwarden: {result['created']} created, {result['skipped']} skipped")
     db.commit()
     return result
+
+
+# --------------------------------------------------------------------------- alerts
+class AlertsIn(BaseModel):
+    enabled: bool = False
+    days: int = Field(30, ge=1, le=365)
+    hour: int = Field(8, ge=0, le=23)
+    timezone: str = "UTC"
+    weekly: bool = False
+    app_url: str = ""
+    expirations: bool = True
+    rotations: bool = True
+    sync_failures: bool = True
+    backups: bool = True
+    email_to: str = ""
+    email_from: str = ""
+    smtp_host: str = ""
+    smtp_port: int = Field(587, ge=1, le=65535)
+    smtp_security: str = Field("starttls", pattern="^(starttls|ssl|none)$")
+    smtp_user: str = ""
+    smtp_password: str = ""  # blank secrets keep the saved value
+    teams_url: str = ""
+    slack_url: str = ""
+    clear: list[str] = []  # secrets to remove
+
+
+def alerts_out(db):
+    cfg, st = alerts.config(db), get_setting(db, "alert_state") or {}
+    return {k: v for k, v in cfg.items() if k not in alerts.SECRETS} | {
+        "saved": [k for k in alerts.SECRETS if cfg[k]], "last_sent": st.get("sent") and st["sent"] + "Z", "errors": st.get("errors") or {}}
+
+
+@app.get("/api/alerts")
+def get_alerts(u: User = Depends(admin), db=Depends(get_db)):
+    return alerts_out(db)
+
+
+@app.put("/api/alerts")
+def save_alerts(data: AlertsIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    old, new = alerts.config(db), data.model_dump(exclude={"clear"})
+    if not alerts.zone(new["timezone"]):
+        raise HTTPException(400, "Unknown time zone")
+    if new["email_to"] and new["smtp_host"] and not (new["email_from"] or new["smtp_user"]):
+        raise HTTPException(400, "Enter the address emails are sent from")
+    if re.search(r"[\r\n]", new["email_to"] + new["email_from"]):
+        raise HTTPException(400, "Email addresses must be on one line")
+    moved = (new["smtp_host"], new["smtp_port"]) != (old["smtp_host"], old["smtp_port"]) or (old["smtp_security"] != "none" and new["smtp_security"] == "none")
+    if moved and new["smtp_host"] and old["smtp_password"] and not new["smtp_password"] and "smtp_password" not in data.clear:
+        raise HTTPException(400, "The mail server settings changed, so enter its password again.")
+    for k in alerts.SECRETS:
+        new[k] = "" if k in data.clear else new[k] or old[k]
+    for k, name in (("teams_url", "Teams"), ("slack_url", "Slack")):
+        if new[k] and not re.match(r"https?://", new[k]):
+            raise HTTPException(400, f"The {name} webhook must be a full web address")
+    if new["enabled"] and not alerts.channels(new):
+        raise HTTPException(400, "Set up email, Teams or Slack before turning alerts on")
+    put_setting(db, "alerts", new)
+    st = get_setting(db, "alert_state") or {}
+    if not old["enabled"] and new["enabled"]:
+        st = {}  # start fresh: the first message lists everything
+    put_setting(db, "alert_state", st | {"retry": ""})
+    audit(db, request, u, "update", "alerts", detail="on" if new["enabled"] else "off")
+    db.commit()
+    return alerts_out(db)
+
+
+@app.post("/api/alerts/test")
+def test_alerts(u: User = Depends(admin), db=Depends(get_db)):
+    cfg = alerts.config(db)
+    if not alerts.channels(cfg):
+        raise HTTPException(400, "Set up email, Teams or Slack first, then save")
+    return alerts.send(cfg, f"{APP_NAME}: test message", f"{APP_NAME}: test message\n\nAlerts from {APP_NAME} will arrive here.")
 
 
 # --------------------------------------------------------------------------- health & UI

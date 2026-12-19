@@ -30,6 +30,9 @@ BUILTIN_TYPES = [
         F("purchase_date", "Purchase Date", "date"),
         F("rmm_id", "TacticalRMM Agent ID"),
         F("snipeit_id", "Snipe-IT Asset ID"),
+        F("teamviewer_id", "TeamViewer ID"),
+        F("anydesk_id", "AnyDesk ID"),
+        F("anyviewer_id", "AnyViewer ID"),
         F("notes", "Notes", "textarea"),
     ]},
     {"slug": "contact", "name": "Contacts", "icon": "user", "sort": 20, "fields": [

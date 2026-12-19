@@ -1,6 +1,7 @@
 """RhinoDocs core: configuration, database models, and security helpers."""
 import base64
 import hashlib
+import json
 import os
 import secrets
 from datetime import datetime, timedelta, timezone
@@ -8,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 import bcrypt
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import (JSON, Boolean, DateTime, ForeignKey, Integer, String, Text,
-                        create_engine)
+                        UniqueConstraint, create_engine)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 # --------------------------------------------------------------------------- config
@@ -52,6 +53,25 @@ def decrypt(token: str) -> str:
         return _FERNET.decrypt(token.encode()).decode()
     except InvalidToken:
         return "!! cannot decrypt - RHINODOCS_SECRET_KEY changed !!"
+
+
+def get_setting(db, key: str, default=None):
+    row = db.get(Setting, key)
+    if not row:
+        return default
+    try:
+        return json.loads(decrypt(row.value_enc))
+    except ValueError:  # vault key changed
+        return default
+
+
+def put_setting(db, key: str, value):
+    enc = encrypt(json.dumps(value))
+    row = db.get(Setting, key)
+    if row:
+        row.value_enc = enc
+    else:
+        db.add(Setting(key=key, value_enc=enc))
 
 
 def hash_pw(pw: str) -> str:
@@ -216,6 +236,62 @@ class Relation(Base):
     b_kind: Mapped[str] = mapped_column(String(20))
     b_id: Mapped[int] = mapped_column(Integer, index=True)
     note: Mapped[str] = mapped_column(String(300), default="")
+
+
+class Setting(Base):
+    """Small app settings. Values are JSON, encrypted because some hold passwords or webhook addresses."""
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value_enc: Mapped[str] = mapped_column(Text)
+
+
+class Connection(Base):
+    """One connected service. The same kind can be added many times, e.g. one Proxmox per client."""
+    __tablename__ = "connections"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(40))
+    name: Mapped[str] = mapped_column(String(200))
+    org_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # None = match organizations by name
+    settings: Mapped[dict] = mapped_column(JSON, default=dict)
+    secrets_enc: Mapped[str] = mapped_column(Text)
+    interval: Mapped[int] = mapped_column(Integer, default=0)  # minutes between syncs, 0 = only when asked
+    create_orgs: Mapped[bool] = mapped_column(Boolean, default=False)
+    create_items: Mapped[bool] = mapped_column(Boolean, default=True)
+    last_run: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_ok: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    last_result: Mapped[dict] = mapped_column(JSON, default=dict)
+    last_error: Mapped[str] = mapped_column(String(500), default="")
+    failing_since: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+
+class ExternalLink(Base):
+    """Ties something in a connected service to a record, password or document here."""
+    __tablename__ = "external_links"
+    __table_args__ = (UniqueConstraint("connection_id", "kind", "ext_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(Integer, index=True)  # 0 = imported from a file
+    kind: Mapped[str] = mapped_column(String(20))  # record | password | document
+    ext_id: Mapped[str] = mapped_column(String(300))
+    obj_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)  # None = deleted here, do not bring back
+    synced: Mapped[dict] = mapped_column(JSON, default=dict)  # values last written, so edits made here are kept
+    state: Mapped[str] = mapped_column(String(10), default="")  # ok | warn | bad | off | empty for unknown
+    detail: Mapped[str] = mapped_column(String(300), default="")
+    url: Mapped[str] = mapped_column(String(500), default="")
+    seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class Ticket(Base):
+    """Open tickets, replaced on every sync."""
+    __tablename__ = "tickets"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    connection_id: Mapped[int] = mapped_column(Integer, index=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    number: Mapped[str] = mapped_column(String(60))
+    title: Mapped[str] = mapped_column(String(300))
+    state: Mapped[str] = mapped_column(String(60), default="")
+    priority: Mapped[str] = mapped_column(String(60), default="")
+    url: Mapped[str] = mapped_column(String(500), default="")
+    updated: Mapped[str] = mapped_column(String(40), default="")
 
 
 class Audit(Base):

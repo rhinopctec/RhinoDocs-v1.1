@@ -291,7 +291,7 @@ function orgOverview(o) {
   <div class="grid g2">
    ${card("Documentation health", `<div class="card-b" style="padding:12px 16px">${meter("Required fields", p.completeness)}${meter("Core areas covered", p.coverage)}${meter("Documents reviewed", p.documents)}${meter("Passwords rotated", p.passwords)}${meter("Nothing expired", p.expirations)}</div>
      ${h.findings.length ? `<table><tr><th style="width:90px">Priority</th><th>Action item</th></tr>${h.findings.slice(0, 15).map(f => { const href = findHref(f); return `<tr ${href ? `class="click" data-href="${href}"` : ""}><td><span class="badge ${f.severity}">${sevLabel[f.severity]}</span></td><td>${esc(f.text)}</td></tr>`; }).join("")}</table>` : empty("No open action items.", "circle-check")}`, { flush: true, meta: `${h.score} / 100` })}
-   ${card("Renewals", expTable(o.expirations), { flush: true, meta: "Expired or due within 60 days" })}</div>`;
+   <div>${o.tickets.length ? card("Open tickets", `<table>${o.tickets.slice(0, 25).map(t => `<tr><td class="muted small nowrap">${esc(t.number)}</td><td>${/^https?:\/\//i.test(t.url) ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.title)}</a>` : esc(t.title)}</td><td class="num nowrap"><span class="badge">${esc(t.state)}</span></td></tr>`).join("")}</table>`, { flush: true, meta: `${o.tickets.length} open` }) + '<div style="height:16px"></div>' : ""}${card("Renewals", expTable(o.expirations), { flush: true, meta: "Expired or due within 60 days" })}</div></div>`;
 }
 
 /* ---------- records */
@@ -373,7 +373,17 @@ async function pageRecord(id) {
     actions: (canEdit() ? btn("Edit", "editRecord", `data-id="${id}"`, "", "pencil") : "") + btn("Print", "print", "", "", "printer") + (canEdit() ? btn("Delete", "delRecord", `data-id="${id}"`, "danger", "trash-2") : "")
   }) + `<div class="grid side-panel">${card("Details", `<div class="fields">${t.fields.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, r.data[f.key], refs)}</div>`).join("")}
    <div class="k">Tags</div><div>${r.tags ? r.tags.split(",").map(x => `<span class="badge">${esc(x.trim())}</span>`).join(" ") : '<span class="empty-v">—</span>'}</div></div>`, { flush: true })}
-  ${await relationsCard("record", id)}</div>`;
+  <div>${servicesCard(r)}${await relationsCard("record", id)}</div></div>`;
+}
+
+function servicesCard(r) {
+  const id = k => String(r.data[k] || "").replace(/\s/g, ""), remote = [];
+  const open = (label, href, v) => `<tr><td class="strong">${label}</td><td class="mono small">${esc(v)} ${copyBtn(v)}</td><td class="num">${href ? `<a class="btn sm primary" href="${esc(href)}" ${href.startsWith("http") ? 'target="_blank" rel="noopener noreferrer"' : ""}>Connect</a>` : ""}</td></tr>`;
+  if (id("teamviewer_id")) remote.push(open("TeamViewer", "https://start.teamviewer.com/" + encodeURIComponent(id("teamviewer_id")), id("teamviewer_id")));
+  if (id("anydesk_id")) remote.push(open("AnyDesk", "anydesk:" + encodeURIComponent(id("anydesk_id")), id("anydesk_id")));
+  if (id("anyviewer_id")) remote.push(open("AnyViewer", "", id("anyviewer_id")));
+  const links = (r.links || []).map(l => `<tr><td class="strong">${esc(l.service)} <span class="small muted" style="font-weight:400">${ago(l.seen)}</span><div style="margin-top:3px">${l.detail ? `<span class="badge ${STATE_TONE[l.state] || ""}" style="white-space:normal;text-align:left;height:auto">${esc(l.detail)}</span>` : ""}</div></td><td class="num">${/^https?:\/\//i.test(l.url) ? `<a class="btn sm ${l.kind === "rhinoconnect" ? "primary" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.kind === "rhinoconnect" ? "Connect" : "Open"}</a>` : ""}</td></tr>`);
+  return (remote.length ? card("Remote access", `<table>${remote.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "") + (links.length ? card("Connected services", `<table>${links.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "");
 }
 
 /* ---------- relationships */
@@ -569,7 +579,7 @@ A.delKey = async el => { if (!confirm("Revoke this API key? Anything using it wi
 
 /* ---------- administration */
 async function pageAdmin(tab) {
-  const tabs = [["users", "Users", "users"], ["types", "Asset types", "puzzle"], ["integrations", "Integrations", "plug"], ["apikeys", "API keys", "key-square"], ["audit", "Audit log", "scroll-text"], ["backup", "Backup", "database"]];
+  const tabs = [["users", "Users", "users"], ["types", "Asset types", "puzzle"], ["integrations", "Integrations", "plug"], ["alerts", "Alerts", "mail"], ["apikeys", "API keys", "key-square"], ["audit", "Audit log", "scroll-text"], ["backup", "Backup", "database"]];
   let body = "";
   if (tab === "users") {
     const users = await GET("/api/users");
@@ -579,13 +589,16 @@ async function pageAdmin(tab) {
     body = `<div class="toolbar"><span class="muted small">Built-in types update with RhinoDocs. Add custom types for anything else, such as printers, cameras, Microsoft 365 tenants or OT devices.</span>${btn("Add custom type", "typeForm", "", "primary", "plus")}</div>` +
       card("", `<table><tr><th>Type</th><th>Fields</th><th>Source</th><th></th></tr>${S.types.map(t => `<tr><td><span class="cell-ic">${ic(t.icon)}<b>${esc(t.name)}</b></span></td><td class="small">${t.fields.map(f => esc(f.label)).join(", ")}</td><td>${t.builtin ? '<span class="badge">Built-in</span>' : '<span class="badge ok">Custom</span>'}</td><td class="num nowrap">${t.builtin ? "" : btn("Edit", "typeForm", `data-id="${t.id}"`, "sm") + " " + btn("Delete", "delType", `data-id="${t.id}"`, "sm danger")}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "integrations") {
-    const st = await GET("/api/integrations");
+    const [st, cs] = await Promise.all([GET("/api/integrations"), GET("/api/connections")]);
+    S.catalog = cs.catalog; S.connections = cs.connections;
     const box = (k, name, desc, env) => card(name, `<p class="muted" style="margin-top:0">${desc}</p>
-    ${st[k].configured ? `<div class="fields card" style="margin-bottom:14px"><div class="k">Endpoint</div><div class="mono">${esc(st[k].url)}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" id="co-${k}" checked> Create organizations that don't exist yet</label>${btn("Sync now", "sync", `data-k="${k}"`, "primary", "refresh-cw")}`
+    ${st[k].configured ? `<div class="fields card" style="margin-bottom:14px"><div class="k">Endpoint</div><div class="mono">${esc(st[k].url)}</div><div class="k">Last sync</div><div>${st[k].last_ok ? ago(st[k].last_ok) : "Never"}${st[k].error ? ` <span class="badge bad">Failed</span> <span class="small">${esc(st[k].error)}</span>` : ""}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" id="co-${k}" checked> Create organizations that don't exist yet</label>${btn("Sync now", "sync", `data-k="${k}"`, "primary", "refresh-cw")}`
       : `<p class="small">Add these to <code>.env</code> and run <code>docker compose up -d</code>:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px;margin:0">${env}</pre>`}<div id="sync-${k}" style="margin-top:12px"></div>`,
       { actions: st[k].configured ? '<span class="badge ok">Connected</span>' : '<span class="badge">Not configured</span>' });
-    body = `<div class="grid g2">${box("snipeit", "Snipe-IT", "Imports hardware into Configurations. Each Snipe-IT company maps to an organization. Serial number, asset tag, model, status, warranty and purchase date stay in sync.", "SNIPEIT_URL=https://snipeit.example.com\nSNIPEIT_TOKEN=&lt;API token&gt;")}
+    body = `<div class="toolbar"><span class="muted small">RhinoDocs only reads from these services. It never changes them.</span><span class="row">${btn("Import from Vaultwarden", "bwImport", "", "", "key-round")}${btn("Add integration", "connPick", "", "primary", "plus")}</span></div>` +
+      card("Connected services", connTable(cs.connections), { flush: true }) + `<div style="height:16px"></div><div class="grid g2">${box("snipeit", "Snipe-IT", "Imports hardware into Configurations. Each Snipe-IT company maps to an organization. Serial number, asset tag, model, status, warranty and purchase date stay in sync.", "SNIPEIT_URL=https://snipeit.example.com\nSNIPEIT_TOKEN=&lt;API token&gt;")}
     ${box("tacticalrmm", "TacticalRMM", "Imports agents into Configurations. Each TacticalRMM client maps to an organization. Devices that already exist from Snipe-IT are matched by serial number or hostname and merged.", "TRMM_URL=https://api.example.com\nTRMM_API_KEY=&lt;API key&gt;")}</div>
+    ${st.snipeit.configured || st.tacticalrmm.configured ? `<div style="margin-top:16px">${card("Snipe-IT and TacticalRMM schedule", `<form data-form="envSync"><div class="formgrid"><div class="f"><label>Sync</label>${intervalSelect(st.schedule.interval)}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" name="create_orgs" ${st.schedule.create_orgs ? "checked" : ""}> Create organizations that don't exist yet</label><button class="btn primary">Save schedule</button></form>`)}</div>` : ""}
     <div style="margin-top:16px">${card("REST API", `<p class="muted" style="margin-top:0">Everything in RhinoDocs is available over the API. Create a key under Account, then see the <a href="/api/docs" target="_blank" rel="noopener">API reference</a>. Example: register a laptop from a provisioning script.</p>
     <pre class="secret" style="display:block;white-space:pre;overflow:auto;padding:12px;margin:0">$h = @{ "X-API-Key" = "rd_..." }
 $body = @{ org_id = 1; type = "configuration"; name = $env:COMPUTERNAME
@@ -593,11 +606,14 @@ $body = @{ org_id = 1; type = "configuration"; name = $env:COMPUTERNAME
             serial = (Get-CimInstance Win32_BIOS).SerialNumber
             os = (Get-CimInstance Win32_OperatingSystem).Caption } } | ConvertTo-Json -Depth 4
 Invoke-RestMethod -Method Post -Uri "https://docs.example.com/api/records" -Headers $h -Body $body -ContentType "application/json"</pre>`)}</div>`;
+    pollRunning();
+  } else if (tab === "alerts") {
+    body = alertsPage(await GET("/api/alerts"));
   } else if (tab === "apikeys") {
     body = card("All API keys", keysTable(await GET("/api/apikeys")), { flush: true, meta: "Users create their own keys under Account" });
   } else if (tab === "audit") {
     const log = await GET("/api/audit?limit=500");
-    const tone = a => ({ reveal: "warn", login_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
+    const tone = a => ({ reveal: "warn", login_failed: "bad", sync_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
     body = `<div class="toolbar"><input placeholder="Filter audit log" data-init="filter"><span class="muted small">Latest 500 events. Source IP comes from Cloudflare when proxied.</span></div>` +
       card("", `<table class="filterable"><tr><th>Time</th><th>User</th><th>Event</th><th>Object</th><th>Detail</th><th>Source IP</th></tr>${log.map(a => `<tr class="click"><td class="muted small nowrap">${fmt(a.ts)}</td><td>${esc(a.user)}</td><td><span class="badge ${tone(a.action)}">${esc(a.action.replace("_", " "))}</span></td><td class="small">${esc(a.kind)}${a.obj_id ? " #" + a.obj_id : ""}</td><td>${esc(a.detail)}</td><td class="mono small">${esc(a.ip)}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "backup") {
@@ -621,6 +637,86 @@ A.sync = async el => {
   try { const r = await POST(`/api/integrations/${k}/sync`, { create_orgs: $("#co-" + k).checked }); out.innerHTML = `<span class="badge ok">${r.created} created, ${r.updated} updated, ${r.skipped} skipped</span>`; await refreshMeta(); renderNav(); }
   catch (e) { out.innerHTML = `<span class="badge bad">${esc(e.message)}</span>`; }
 };
+/* ---------- integrations */
+const INTERVALS = [[0, "Only when I choose Sync now"], [15, "Every 15 minutes"], [60, "Every hour"], [360, "Every 6 hours"], [1440, "Every day"]];
+const intervalSelect = v => `<select name="interval">${INTERVALS.map(([n, l]) => `<option value="${n}" ${n === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
+const STATE_TONE = { ok: "ok", warn: "warn", bad: "bad", off: "", "": "" };
+function connResult(c) {
+  if (c.running) return `<span class="badge">Syncing…</span>`;
+  if (c.last_error) return `<span class="badge bad">Failed</span> <span class="small">${esc(c.last_error)}</span>`;
+  if (!c.last_ok) return `<span class="muted small">${c.interval ? "Starts within a minute" : "Not run yet"}</span>`;
+  const r = c.last_result || {}, parts = [["created", "added"], ["updated", "updated"], ["matched", "unchanged"], ["tickets", "tickets"], ["skipped", "skipped"]].filter(([k]) => r[k]).map(([k, l]) => `${r[k]} ${l}`);
+  return `<span class="badge ok">OK</span> <span class="small">${ago(c.last_ok)}: ${parts.join(", ") || "nothing found"}</span>${(r.warnings || []).map(w => `<div class="small muted">${esc(w)}</div>`).join("")}`;
+}
+const connTable = list => list.length ? `<table><tr><th>Name</th><th>Organization</th><th>Schedule</th><th>Last sync</th><th></th></tr>${list.map(c => `<tr><td class="strong">${esc(c.name)}${c.name !== c.service ? `<div class="small muted">${esc(c.service)}</div>` : ""}</td>
+  <td>${c.org_id ? esc((S.orgs.find(o => o.id === c.org_id) || {}).name) : '<span class="muted">Matched by name</span>'}</td><td class="small">${c.once ? "One time" : c.interval ? INTERVALS.find(i => i[0] === c.interval)?.[1] || `Every ${c.interval} minutes` : "Manual"}</td><td>${connResult(c)}</td>
+  <td class="num nowrap">${c.running ? "" : btn(c.once ? "Run import" : "Sync now", "connSync", `data-id="${c.id}"`, "sm") + " "}${btn("Edit", "connForm", `data-id="${c.id}"`, "sm")} ${btn("Remove", "connDel", `data-id="${c.id}" data-name="${esc(c.name)}"`, "sm danger")}</td></tr>`).join("")}</table>` : empty("No services connected yet.", "plug");
+let pollTimer;
+function pollRunning() {
+  clearTimeout(pollTimer);
+  if (S.connections.some(c => c.running)) pollTimer = setTimeout(() => { if (location.hash.startsWith("#/admin/integrations") && !$("#modal-root").innerHTML) route(); else pollRunning(); }, 2500);
+}
+A.connPick = () => {
+  const groups = {};
+  Object.entries(S.catalog).forEach(([k, v]) => (groups[v.group] = groups[v.group] || []).push([k, v]));
+  modal(`<div class="modal-h"><h2>Add integration</h2><a class="btn ghost icon" data-act="close" title="Close">${ic("x")}</a></div><div class="modal-b">${Object.entries(groups).map(([g, list]) => `<h3 style="margin:14px 0 8px;font-size:13px">${esc(g)}</h3><table>${list.map(([k, v]) => `<tr class="click" data-act="connForm" data-kind="${k}"><td class="strong nowrap" style="width:160px">${esc(v.name)}</td><td class="small">${esc(v.desc)}</td></tr>`).join("")}</table>`).join("")}
+    <h3 style="margin:14px 0 8px;font-size:13px">AnyViewer</h3><p class="small muted" style="margin:0">AnyViewer doesn't offer a way to connect. Type a device's AnyViewer ID into its configuration to get a copy button there.</p></div>`, true);
+};
+A.connForm = el => {
+  const c = el.dataset.id ? S.connections.find(x => x.id === +el.dataset.id) : null, kind = c ? c.kind : el.dataset.kind, v = S.catalog[kind], s = c ? c.settings : {};
+  const input = f => `<div class="f"><label>${esc(f.label)}</label>${f.options.length ? `<select name="s.${f.key}">${f.options.map(o => `<option ${o === s[f.key] ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+    : `<input name="s.${f.key}" ${f.secret ? `type="password" autocomplete="new-password"` : `value="${esc(s[f.key])}" spellcheck="false"`} ${c && f.secret ? 'placeholder="Saved. Leave blank to keep it"' : `required placeholder="${esc(f.placeholder)}"`}>`}</div>`;
+  formModal(c ? `Edit ${esc(c.name)}` : `Connect ${esc(v.name)}`, "saveConn", `<input type="hidden" name="id" value="${c ? c.id : ""}"><input type="hidden" name="kind" value="${kind}">
+    <p style="margin-top:0">${esc(v.desc)}</p><p class="small muted">${esc(v.help)}</p>
+    <div class="formgrid"><div class="f"><label>Name</label><input name="name" required value="${esc(c ? c.name : v.name)}"></div>
+    <div class="f"><label>Organization</label><select name="org_id"><option value="">${v.by_name ? "Match by name in " + esc(v.name) : v.create ? "Choose an organization" : "Any (match devices by name or IP)"}</option>${S.orgs.map(o => `<option value="${o.id}" ${c && c.org_id === o.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
+    ${v.fields.map(input).join("")}${v.once ? "" : `<div class="f"><label>Sync</label>${intervalSelect(c ? c.interval : v.interval)}</div>`}</div>
+    ${v.group === "Cloud and tickets" && kind === "zammad" ? "" : `<label class="check"><input type="checkbox" name="create_items" ${(c ? c.create_items : v.create) ? "checked" : ""}> Add items that aren't in RhinoDocs yet</label>`}
+    ${v.by_name ? `<label class="check"><input type="checkbox" name="create_orgs" ${(c ? c.create_orgs : v.once) ? "checked" : ""}> Create organizations that don't exist yet</label>` : ""}
+    ${v.self_hosted ? `<label class="check"><input type="checkbox" name="s.verify_tls" ${s.verify_tls === false ? "" : "checked"}> Check the server's certificate (turn off only for self-signed certificates)</label>` : ""}`, { wide: true, submit: c ? "Save changes" : v.once ? "Save and run import" : "Connect" });
+};
+F.saveConn = async (f, d) => {
+  const body = { kind: d.kind, name: d.name, org_id: +d.org_id || null, interval: +d.interval || 0, create_orgs: !!d.create_orgs, create_items: !!d.create_items, settings: {} };
+  Object.keys(d).filter(k => k.startsWith("s.")).forEach(k => body.settings[k.slice(2)] = d[k]);
+  const r = d.id ? await PUT("/api/connections/" + d.id, body) : await POST("/api/connections", body);
+  await POST(`/api/connections/${r.id}/sync`); closeModal(); toast(d.id ? "Saved. Syncing now" : "Connected. Syncing now"); route();
+};
+A.connSync = async el => { await POST(`/api/connections/${el.dataset.id}/sync`); route(); };
+A.connDel = async el => { if (!confirm(`Remove ${el.dataset.name}? Everything it added stays in RhinoDocs.`)) return; await DEL("/api/connections/" + el.dataset.id); toast("Integration removed"); route(); };
+F.envSync = async (f, d) => { await PUT("/api/integrations/schedule", { interval: +d.interval, create_orgs: d.create_orgs }); toast("Schedule saved"); };
+A.bwImport = () => formModal("Import from Vaultwarden", "bwImport", `<p style="margin-top:0">In Vaultwarden or Bitwarden, open Tools, then Export vault, and choose the plain <b>.json</b> format. That file holds readable passwords, so delete it when you're done.</p>
+  <div class="f"><label>Export file</label><input type="file" id="bwfile" accept=".json,application/json" required></div>
+  <div class="f"><label>Organization</label><select name="org_id" required><option value="">Choose an organization</option>${S.orgs.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select><div class="hint">Collections or folders named after another organization go there instead. Admins and editors can view imported passwords.</div></div>`, { submit: "Import" });
+F.bwImport = async (f, d) => {
+  let data; try { data = JSON.parse(await $("#bwfile").files[0].text()); } catch { throw new Error("That file isn't a JSON export."); }
+  const r = await POST("/api/import/bitwarden", { org_id: +d.org_id, data }); closeModal(); toast(`${r.created} passwords imported, ${r.skipped} already here`); (r.warnings || []).forEach(w => toast(w)); route();
+};
+
+/* ---------- alerts */
+function alertsPage(a) {
+  const saved = k => a.saved.includes(k), check = (k, l) => `<label class="check"><input type="checkbox" name="${k}" ${a[k] ? "checked" : ""}> ${l}</label>`;
+  const secret = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" type="password" autocomplete="new-password" placeholder="${saved(k) ? "Saved. Leave blank to keep it" : ph}">${saved(k) ? `<label class="check small"><input type="checkbox" data-clear="${k}"> Remove the saved one</label>` : ""}</div>`;
+  const tz = a.last_sent || a.enabled || a.timezone !== "UTC" ? a.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  return `<form data-form="alerts"><div class="grid g2">${card("What to send", `${check("enabled", "<b>Send alerts</b>")}<p class="small muted">Sent once a day when something new needs attention. Each item is announced at first notice, then 14, 7 and 1 day before, and when it expires.</p>
+    ${check("expirations", "Warranties, domains, certificates, licenses and contracts")}${check("rotations", "Passwords due for rotation")}${check("backups", "Failed or old backups from Veeam and Datto")}${check("sync_failures", "Integrations that stop syncing")}${check("weekly", "Also send the full list every Monday")}
+    <div class="formgrid" style="margin-top:14px"><div class="f"><label>First notice (days before)</label><input name="days" type="number" min="1" max="365" required value="${a.days}"></div>
+    <div class="f"><label>Time</label><select name="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h === a.hour ? "selected" : ""}>${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}</option>`).join("")}</select></div>
+    <div class="f"><label>Time zone</label><input name="timezone" required value="${esc(tz)}" placeholder="America/New_York"></div><div class="f"><label>Address of RhinoDocs</label><input name="app_url" value="${esc(a.app_url || location.origin)}"></div></div>`, { meta: a.last_sent ? `Last sent ${ago(a.last_sent)}` : "" })}
+    <div>${card("Email", `<div class="formgrid"><div class="f"><label>Send to</label><input name="email_to" value="${esc(a.email_to)}" placeholder="it@example.com, lead@example.com"></div><div class="f"><label>Send from</label><input name="email_from" value="${esc(a.email_from)}" placeholder="docs@example.com"></div>
+    <div class="f"><label>Mail server</label><input name="smtp_host" value="${esc(a.smtp_host)}" placeholder="smtp.example.com"></div><div class="f"><label>Port</label><input name="smtp_port" type="number" required value="${a.smtp_port}"></div>
+    <div class="f"><label>Security</label><select name="smtp_security">${[["starttls", "STARTTLS (587)"], ["ssl", "SSL/TLS (465)"], ["none", "None"]].map(([v, l]) => `<option value="${v}" ${v === a.smtp_security ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="f"><label>User name</label><input name="smtp_user" autocomplete="off" value="${esc(a.smtp_user)}"></div>${secret("smtp_password", "Password", "")}</div>`)}<div style="height:16px"></div>
+    ${card("Teams and Slack", `${secret("teams_url", "Teams webhook", "https://…")}<p class="small muted" style="margin-top:-6px">In Teams, open the channel's Workflows and add the one that posts when a webhook request is received.</p>${secret("slack_url", "Slack webhook", "https://hooks.slack.com/…")}`)}</div></div>
+    ${Object.entries(a.errors).map(([k, v]) => `<p><span class="badge bad">${esc(k)} failed</span> ${esc(v)}</p>`).join("")}
+    <div class="row" style="margin-top:16px"><button class="btn primary">Save alerts</button>${btn("Send test message", "alertTest", "", "", "mail")}</div><div id="alert-test" style="margin-top:12px"></div></form>`;
+}
+F.alerts = async (f, d) => { d.hour = +d.hour; d.clear = [...f.querySelectorAll("[data-clear]:checked")].map(x => x.dataset.clear); await PUT("/api/alerts", d); toast("Alerts saved"); route(); };
+A.alertTest = async () => {
+  const out = $("#alert-test"); out.innerHTML = `<span class="muted small">Sending with the saved settings…</span>`;
+  try { out.innerHTML = Object.entries(await POST("/api/alerts/test")).map(([k, e]) => `<p>${e ? `<span class="badge bad">${esc(k)} failed</span> ${esc(e)}` : `<span class="badge ok">${esc(k)} sent</span>`}</p>`).join(""); }
+  catch (e) { out.innerHTML = `<span class="badge bad">${esc(e.message)}</span>`; }
+};
+
 const FTYPES = [["text", "Text"], ["textarea", "Long text"], ["number", "Number"], ["date", "Date"], ["bool", "Yes / No"], ["select", "Dropdown"], ["url", "URL"], ["ip", "IP address"], ["email", "Email"], ["phone", "Phone"], ["ref", "Link to asset"]];
 function fieldRow(f = { type: "text" }) {
   return `<tr class="frow"><td><input class="fl" value="${esc(f.label)}" placeholder="Field label"></td><td><select class="ft">${FTYPES.map(([v, l]) => `<option value="${v}" ${v === f.type ? "selected" : ""}>${l}</option>`).join("")}</select></td>

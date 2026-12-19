@@ -55,6 +55,14 @@ jobs:
           url=$(cat reveal-url)
           curl -fsS -X POST -b jar -H 'X-RhinoDocs: 1' "$url" | jq -e '.password == "round-trip"'
 
+      - name: Test integrations, schedule and alerts
+        run: |
+          set -euo pipefail
+          gw=$(docker inspect -f "{{range .NetworkSettings.Networks}}{{.Gateway}}{{end}}" rhinodocs)
+          echo "RHINODOCS_TEST_API_BASE=http://$gw:9999" >> .env
+          docker compose up -d --wait
+          python3 tests/integrations_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
+
       - name: Test authenticator sign-in
         run: python3 tests/authenticator_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 

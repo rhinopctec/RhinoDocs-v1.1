@@ -1,0 +1,10 @@
+diff a/README.md b/README.md	(rejected hunks)
+@@ -3,7 +3,7 @@
+ # Client IT Infrastructure Documentation Platform by RhinoPCTec
+ 
+ **IT infrastructure documentation for client environments** - track, find and know everything about an IT environment.
+-Self-hosted, single Docker container, no license fees, no outside calls.
++Self-hosted, single Docker container, no license fees. It makes no outside calls unless you turn on an integration or alerts.
+ 
+ ## Quick start
+ 

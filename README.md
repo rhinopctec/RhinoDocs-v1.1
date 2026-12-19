@@ -52,7 +52,9 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **Documentation Health score** | 0-100 per org: required fields, coverage of core areas, stale docs, overdue password rotation, expired items, with a clickable action list. |
 | **Expiration tracking** | Warranties, domains, SSL, licenses, contracts - dashboard + per org. |
 | **IT Environment Handbook** | One click exports an org's entire documentation to Markdown (no secrets) for handoffs, audits or offline copies. |
-| **Integrations** | Snipe-IT (hardware → Configurations, Company → Org) and TacticalRMM (agents → Configurations, Client → Org). Devices found in both are merged, not duplicated. |
+| **Integrations** | Read-only and scheduled: Microsoft 365, Zammad, Zabbix, Uptime Kuma, Checkmk, Wazuh, Proxmox, VMware, UniFi, Veeam, Datto, RhinoConnect, TeamViewer, AnyDesk, Snipe-IT and TacticalRMM. A device found in several services stays one record. |
+| **One-time imports** | IT Glue, Hudu and Vaultwarden / Bitwarden. |
+| **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups and integrations that stop syncing. |
 | **REST API** | Everything is scriptable. API keys per user; interactive docs at `/api/docs`. Works with n8n, PowerShell, Wazuh active responses. |
 | **Security** | Optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer), full audit log, non-root read-only container. |
 
@@ -83,7 +85,40 @@ Each user can turn this on under **Account → Authenticator app**. After that, 
 
 Codes depend on the time, so keep the server clock correct (`timedatectl` should show it as synchronized).
 
-## Integrations setup
+## Integrations
+
+Go to **Administration → Integrations → Add integration**. Each form says where to find the key it needs and which read-only role to use. Saved keys are encrypted with your vault key.
+
+| Service | What it brings in |
+|---|---|
+| Microsoft 365 | Licensed users, license counts and Intune devices, one tenant per connection |
+| Zammad | Open tickets on each organization's page |
+| Zabbix, Uptime Kuma, Checkmk, Wazuh | Current status on each matching device |
+| Proxmox, VMware vCenter, UniFi | Hosts, virtual machines, switches, gateways and access points |
+| Veeam, Datto BCDR | Backup jobs or protected systems with their last result |
+| RhinoConnect, TeamViewer, AnyDesk | Online status and a **Connect** button on each device |
+
+How syncing works:
+
+- **Matching:** Devices are matched by serial number, then name. Status from monitoring can also match by IP address.
+- **Your edits win:** A sync never overwrites a value you typed, never deletes a record, and doesn't bring back one you deleted.
+- **Clients:** Choose an organization for the connection, or let services that know your clients match them by name.
+- **Schedule:** Every 15 minutes to once a day, or only when you choose **Sync now**.
+
+**AnyViewer** has no public API. Type the device's AnyViewer ID into its configuration to get a copy button on its page.
+
+### One-time imports
+
+- **IT Glue and Hudu:** Add them like any other integration. Running the import again only adds what's new. The IT Glue import doesn't include documents, and images in Hudu articles stay on your Hudu server.
+- **Vaultwarden or Bitwarden:** Export your vault as plain `.json`, then choose **Import from Vaultwarden**. Delete the export file afterward, because its passwords are readable.
+
+### Alerts
+
+Go to **Administration → Alerts** and set up email, a Teams workflow webhook or a Slack webhook. You get at most one message a day, and only when something new needs attention.
+
+### Snipe-IT and TacticalRMM
+
+These two are set up in `.env`.
 
 **Snipe-IT** - Profile → Manage API Keys → create token. In `.env`:
 `SNIPEIT_URL=https://snipeit.yourdomain` and `SNIPEIT_TOKEN=...`
@@ -91,7 +126,7 @@ Codes depend on the time, so keep the server clock correct (`timedatectl` should
 **TacticalRMM** - Settings → Global Settings → API Keys. Use the **API** URL (not the web UI URL):
 `TRMM_URL=https://api.yourdomain` and `TRMM_API_KEY=...`
 
-Then `docker compose up -d` and go to Admin → Integrations → **Sync now**.
+Then `docker compose up -d` and go to Administration → Integrations. Choose **Sync now**, or pick a schedule there.
 Self-signed certs: set `*_VERIFY_TLS=false`.
 
 ## API example (PowerShell)
@@ -114,13 +149,12 @@ Built-in asset types update automatically on start; your data and custom types a
 
 - SSO login (Keycloak / Entra ID via OIDC)
 - File attachments (diagrams, PDFs, photos of racks)
-- Wazuh agent sync and Veeam job status
 - Client portal (read-only access for a customer's own org)
 - Network diagram view built from relationships
 
 ## Credits
 
-Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mono (SIL Open Font License). Markdown: marked, DOMPurify. All are bundled locally; RhinoDocs makes no external requests.
+Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mono (SIL Open Font License). Markdown: marked, DOMPurify. All are bundled locally; RhinoDocs contacts other services only for the integrations and alerts you turn on.
 
 ## License
 
@@ -128,6 +162,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.3.0** - Scheduled integrations, IT Glue / Hudu / Vaultwarden imports, and email, Teams and Slack alerts.
 - **1.2.0** - Optional authenticator app codes at sign-in, with recovery codes and admin reset.
 - **1.1.0** - New interface: light and dark themes, Lucide icon set, Inter and JetBrains Mono fonts, redesigned sign-in, dashboard, record and password pages, clearer wording throughout.
 - **1.0.0** - First release.
