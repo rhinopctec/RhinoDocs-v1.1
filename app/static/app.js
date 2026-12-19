@@ -121,7 +121,7 @@ async function refreshMeta() { [S.types, S.orgs] = await Promise.all([GET("/api/
 function renderAuth(mode, err) {
   const setup = mode === "setup";
   $("#app").innerHTML = `<div class="auth"><div class="auth-brand">
-    <div class="brand"><img src="/static/logo.svg" alt=""><div>${esc(S.brand)}<span>by RhinoPCTec</span></div></div>
+    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>by RhinoPCTec</span></div></div>
     <div><h2>Every client environment, documented and searchable.</h2><p>Assets, credentials, networks, procedures and renewals in one place, so any technician can pick up any ticket.</p></div>
     <div class="foot">${esc(S.brand)} ${esc(S.version)}</div></div>
   <div class="auth-form"><form data-form="${mode}">
@@ -140,7 +140,7 @@ A.logout = async () => { await POST("/api/auth/logout"); S.me = null; location.h
 /* ---------- shell */
 function renderShell() {
   $("#app").innerHTML = `<div class="layout"><aside class="side">
-    <div class="brand"><img src="/static/logo.svg" alt=""><div>${esc(S.brand)}<span>IT Documentation</span></div></div>
+    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>IT Documentation</span></div></div>
     <nav class="nav" id="nav"></nav><div class="side-foot"><span>${esc(S.brand)} ${esc(S.version)}</span><span>RhinoPCTec</span></div></aside>
     <div class="main"><header class="top"><div class="search">${ic("search")}<input placeholder="Search hostnames, IPs, serials, documents…" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd><div class="results" hidden></div></div>
     <div class="top-right" id="topright"></div></header><main class="content" id="content"></main></div></div>`;

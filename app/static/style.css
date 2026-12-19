@@ -50,7 +50,7 @@ code,.mono{font-family:var(--mono);font-size:12.5px}
 .layout{display:grid;grid-template-columns:232px minmax(0,1fr);min-height:100vh}
 .side{background:var(--nav-bg);color:var(--nav-text);display:flex;flex-direction:column;position:sticky;top:0;height:100vh}
 .brand{display:flex;align-items:center;gap:10px;padding:16px 16px 14px;color:#fff;font-weight:600;font-size:15px;letter-spacing:-.01em}
-.brand img{width:28px;height:28px;border-radius:6px}
+.brand img{width:36px;height:36px}
 .brand span{color:var(--nav-muted);font-weight:500;font-size:11px;display:block;letter-spacing:0;margin-top:-2px}
 .nav{flex:1;overflow:auto;padding:4px 10px 12px}
 .nav a{display:flex;gap:10px;align-items:center;padding:6px 10px;border-radius:6px;color:var(--nav-text);font-size:13px;line-height:20px}

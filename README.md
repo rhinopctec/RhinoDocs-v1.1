@@ -1,3 +1,5 @@
+<img src="app/static/logo.png" alt="RhinoDocs logo" width="128">
+
 # RhinoDocs v1.1
 
 **IT documentation platform by RhinoPCTec** - track, find and know everything about an IT environment.
