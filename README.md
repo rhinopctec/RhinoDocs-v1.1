@@ -29,7 +29,7 @@ docker compose logs -f           # wait for "Application startup complete"
 
 Browse to `http://<host>:8890` and create the first admin account.
 
-For step-by-step instructions, see the [Installation Guide (PDF)](docs/RhinoDocs-Installation-Guide.pdf). It was written for the v1.0 zip file, so use the `git clone` command above in place of its Step 1, and port 8890 wherever it says to browse to 8080.
+For step-by-step instructions, see the [Installation Guide](docs/INSTALL.md).
 
 ### Publishing through Cloudflare Zero Trust
 
