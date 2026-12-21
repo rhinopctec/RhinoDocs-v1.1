@@ -14,17 +14,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, or_, select
 
-from . import alerts, connectors, integrations, portal, sso, sync, totp
+from . import alerts, checklists, connectors, integrations, paperwork, portal, sso, sync, totp
 from .alerts import expirations
 from .core import (APP_NAME, COOKIE_SECURE, FILES_DIR, MAX_UPLOAD_MB, STALE_DOC_DAYS, ApiKey, Attachment,
-                   Audit, Base, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
+                   Audit, Base, Checklist, ChecklistTask, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
                    Organization, Password, Record, RecordType, Relation, SessionLocal, SessionToken,
                    SharedDocument, SsoIdentity, Ticket, User, UserTotp, check_pw, decrypt,
                    encrypt, engine, get_setting, hash_pw, new_session_token, put_setting,
                    session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -631,6 +631,7 @@ def get_org(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
     d["counts"]["passwords"] = db.scalar(select(func.count(Password.id)).where(Password.org_id == oid))
     d["counts"]["documents"] = db.scalar(select(func.count(Document.id)).where(Document.org_id == oid))
     d["counts"]["files"] = len(portal.org_files(db, oid))
+    d["counts"]["checklists"] = db.scalar(select(func.count(Checklist.id)).where(Checklist.org_id == oid, Checklist.finished == None))  # noqa: E711
     d["health"] = org_health(db, oid)
     d["expirations"] = expirations(db, oid)
     d["tickets"] = [{"number": t.number, "title": t.title, "state": t.state, "priority": t.priority, "url": t.url, "updated": t.updated}
@@ -667,6 +668,8 @@ def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(
             db.delete(x)
     for t in db.scalars(select(Ticket).where(Ticket.org_id == oid)):
         db.delete(t)
+    for c in db.scalars(select(Checklist).where(Checklist.org_id == oid)):
+        checklists.drop(db, c)
     for c in db.scalars(select(Connection).where(Connection.org_id == oid)):
         sync.forget(db, c)  # otherwise it would start filling other organizations
     db.delete(o)
@@ -1274,6 +1277,351 @@ def save_portal_settings(data: PortalIn, request: Request, u: User = Depends(adm
     return {"ok": True}
 
 
+# --------------------------------------------------------------------------- client onboarding and offboarding
+class ChecklistIn(BaseModel):
+    kind: str = Field(pattern="^(onboarding|offboarding)$")
+    org_id: Optional[int] = None
+    org_name: str = Field("", max_length=200)  # onboarding only: creates the client
+    target: date
+    owner_id: Optional[int] = None
+
+
+class ChecklistEdit(BaseModel):
+    target: date
+    owner_id: Optional[int] = None
+
+
+class TaskIn(BaseModel):
+    title: str = Field(max_length=300)
+    section: str = Field("", max_length=200)
+    detail: str = Field("", max_length=1000)
+    due: Optional[date] = None
+    owner_id: Optional[int] = None
+    note: str = Field("", max_length=5000)
+    state: str = Field("open", pattern="^(open|done|skipped)$")
+
+
+class TaskStateIn(BaseModel):
+    state: str = Field(pattern="^(open|done|skipped)$")
+
+
+class TemplateIn(BaseModel):
+    text: str = Field("", max_length=60000)  # empty = go back to the built-in list
+
+
+def _summaries(db, org_id=None, active=None):
+    names = {o.id: o.name for o in db.scalars(select(Organization))}
+    stmt = select(Checklist).order_by(Checklist.target)
+    if org_id:
+        stmt = stmt.where(Checklist.org_id == org_id)
+    if active is not None:
+        stmt = stmt.where(Checklist.finished == None if active else Checklist.finished != None)  # noqa: E711
+    return [checklists.summary(db, c, names.get(c.org_id, "")) for c in db.scalars(stmt)]
+
+
+def _staff(db):
+    """Names only, because editors can't list users. Disabled people stay so old checklists still name them."""
+    return [{"id": x.id, "name": x.name or x.email, "active": x.active} for x in db.scalars(select(User).where(User.role.in_(STAFF)).order_by(User.name))]
+
+
+def _check_owner(db, uid):
+    if uid is not None:
+        x = db.get(User, uid)
+        if not x or x.role not in STAFF:
+            raise HTTPException(400, "Choose someone on your team")
+
+
+def _one_active(db, org_id, kind):
+    if db.scalar(select(Checklist.id).where(Checklist.org_id == org_id, Checklist.kind == kind, Checklist.finished == None)):  # noqa: E711
+        raise HTTPException(409, f"This client already has an {kind} in progress")
+
+
+def _open_checklist(db, cid):
+    c = get_or_404(db, Checklist, cid)
+    if c.finished:
+        raise HTTPException(400, "This checklist is finished. Reopen it to make changes.")
+    return c
+
+
+def _set_state(t, state, u):
+    if t.state != state:
+        t.state = state
+        t.done_at, t.done_by = (None, "") if state == "open" else (utcnow(), u.name or u.email)
+
+
+def checklist_out(db, c):
+    org, tasks = db.get(Organization, c.org_id), checklists.tasks_of(db, c.id)
+    d = checklists.summary(db, c, org.name if org else "", tasks) | {"tasks": [checklists.task_out(t) for t in tasks], "staff": _staff(db)}
+    d["documents"] = [{"id": x.id, "title": x.title, "updated": iso(x.updated)} for x in db.scalars(
+        select(Document).where(Document.org_id == c.org_id, Document.folder == checklists.KINDS[c.kind]).order_by(Document.updated.desc()))]
+    if c.kind == "offboarding":
+        d["still_open"] = checklists.still_open(db, c.org_id)
+    else:
+        h = org_health(db, c.org_id)
+        d["health"] = {"score": h["score"], "findings": h["findings"][:6]}
+    return d
+
+
+@app.get("/api/checklists")
+def list_checklists(org_id: Optional[int] = None, u: User = Depends(current_user), db=Depends(get_db)):
+    return {"items": _summaries(db, org_id), "staff": _staff(db)}
+
+
+@app.post("/api/checklists")
+def start_checklist(data: ChecklistIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    _check_owner(db, data.owner_id)
+    name = data.org_name.strip()
+    if data.org_id:
+        org = get_or_404(db, Organization, data.org_id)
+        _one_active(db, org.id, data.kind)
+    elif name and data.kind == "onboarding":
+        if db.scalar(select(Organization.id).where(func.lower(Organization.name) == name.lower())):
+            raise HTTPException(409, "An organization with that name already exists. Choose it from the list.")
+        org = Organization(name=name)
+        db.add(org)
+        db.flush()
+        audit(db, request, u, "create", "org", org.id, org.id, org.name)
+    else:
+        raise HTTPException(400, "Choose a client")
+    c = Checklist(org_id=org.id, kind=data.kind, target=data.target.isoformat(), owner_id=data.owner_id, prev_status=org.status or "Active", created_by=u.name or u.email)
+    db.add(c)
+    db.flush()
+    try:
+        checklists.fill(db, c)
+    except (ValueError, OverflowError) as e:
+        db.rollback()
+        raise HTTPException(400, f"The template can't be used. {e}")
+    if data.kind == "onboarding":
+        org.status = "Onboarding"
+    audit(db, request, u, "create", data.kind, c.id, org.id, org.name)
+    db.commit()
+    return checklist_out(db, c)
+
+
+@app.get("/api/checklists/{cid}")
+def get_checklist(cid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    return checklist_out(db, get_or_404(db, Checklist, cid))
+
+
+@app.put("/api/checklists/{cid}")
+def update_checklist(cid: int, data: ChecklistEdit, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    c = _open_checklist(db, cid)
+    _check_owner(db, data.owner_id)
+    target = data.target.isoformat()
+    try:
+        if target != c.target:
+            checklists.move(db, c, target)
+    except OverflowError:
+        raise HTTPException(400, "Choose a realistic date")
+    c.owner_id = data.owner_id
+    audit(db, request, u, "update", c.kind, cid, c.org_id, f"date {target}")
+    db.commit()
+    return checklist_out(db, c)
+
+
+@app.post("/api/checklists/{cid}/finish")
+def finish_checklist(cid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    c = _open_checklist(db, cid)
+    left = sum(t.state == "open" for t in checklists.tasks_of(db, cid))
+    if left:
+        raise HTTPException(400, f"{left} task{'s' * (left != 1)} left. Finish them, or mark them as not needed.")
+    org = get_or_404(db, Organization, c.org_id)
+    c.finished, c.finished_by = utcnow(), u.name or u.email
+    org.status = "Active" if c.kind == "onboarding" else "Offboarded"
+    audit(db, request, u, "finish", c.kind, cid, org.id, org.name)
+    db.commit()
+    return checklist_out(db, c)
+
+
+@app.post("/api/checklists/{cid}/reopen")
+def reopen_checklist(cid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    c = get_or_404(db, Checklist, cid)
+    if not c.finished:
+        raise HTTPException(400, "This checklist is already open")
+    _one_active(db, c.org_id, c.kind)
+    org = get_or_404(db, Organization, c.org_id)
+    c.finished, c.finished_by = None, ""
+    org.status = "Onboarding" if c.kind == "onboarding" else c.prev_status
+    audit(db, request, u, "reopen", c.kind, cid, org.id, org.name)
+    db.commit()
+    return checklist_out(db, c)
+
+
+@app.delete("/api/checklists/{cid}")
+def delete_checklist(cid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    c = get_or_404(db, Checklist, cid)
+    org = db.get(Organization, c.org_id)
+    if org and not c.finished and c.kind == "onboarding" and org.status == "Onboarding":
+        org.status = "Active" if c.prev_status == "Onboarding" else c.prev_status
+    checklists.drop(db, c)
+    audit(db, request, u, "delete", c.kind, cid, c.org_id, org.name if org else "")
+    db.commit()
+    return {"ok": True}
+
+
+def _fill_task(db, t, data: TaskIn, u):
+    _check_owner(db, data.owner_id)
+    if not data.title.strip():
+        raise HTTPException(400, "Enter a task name")
+    t.title, t.section, t.detail, t.note = data.title.strip(), data.section.strip(), data.detail.strip(), data.note.strip()
+    t.due, t.owner_id = data.due.isoformat() if data.due else "", data.owner_id
+    _set_state(t, data.state, u)
+
+
+@app.post("/api/checklists/{cid}/tasks")
+def add_task(cid: int, data: TaskIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    c = _open_checklist(db, cid)
+    tasks = checklists.tasks_of(db, cid)
+    if len(tasks) >= checklists.MAX_TASKS:
+        raise HTTPException(400, f"A checklist can have up to {checklists.MAX_TASKS} tasks")
+    same = [t.sort for t in tasks if t.section == data.section.strip()]
+    t = ChecklistTask(checklist_id=cid, state="open", sort=max(same or [x.sort for x in tasks] or [0]) + 1)
+    _fill_task(db, t, data, u)
+    db.add(t)
+    audit(db, request, u, "task", c.kind, cid, c.org_id, f"added: {t.title}")
+    db.commit()
+    return checklists.task_out(t)
+
+
+@app.put("/api/checklist-tasks/{tid}")
+def update_task(tid: int, data: TaskIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t = get_or_404(db, ChecklistTask, tid)
+    c = _open_checklist(db, t.checklist_id)
+    _fill_task(db, t, data, u)
+    audit(db, request, u, "task", c.kind, c.id, c.org_id, f"{t.state}: {t.title}")
+    db.commit()
+    return checklists.task_out(t)
+
+
+@app.put("/api/checklist-tasks/{tid}/state")
+def set_task_state(tid: int, data: TaskStateIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t = get_or_404(db, ChecklistTask, tid)
+    c = _open_checklist(db, t.checklist_id)
+    _set_state(t, data.state, u)
+    audit(db, request, u, "task", c.kind, c.id, c.org_id, f"{t.state}: {t.title}")
+    db.commit()
+    return checklists.task_out(t)
+
+
+@app.delete("/api/checklist-tasks/{tid}")
+def delete_task(tid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t = get_or_404(db, ChecklistTask, tid)
+    c = _open_checklist(db, t.checklist_id)
+    db.delete(t)
+    audit(db, request, u, "task", c.kind, c.id, c.org_id, f"deleted: {t.title}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/checklist-templates")
+def get_checklist_templates(u: User = Depends(admin), db=Depends(get_db)):
+    own = get_setting(db, "checklist_templates") or {}
+    return {k: {"text": checklists.template(db, k), "custom": bool(own.get(k))} for k in checklists.KINDS}
+
+
+@app.put("/api/checklist-templates/{name}")
+def save_checklist_template(name: str, data: TemplateIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    if name not in checklists.KINDS:
+        raise HTTPException(404, "Unknown checklist")
+    text = data.text.strip()
+    if text:
+        try:
+            checklists.parse(text)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+    own = get_setting(db, "checklist_templates") or {}
+    own[name] = "" if text == checklists.BUILT_IN[name].strip() else text
+    put_setting(db, "checklist_templates", own)
+    audit(db, request, u, "update", "checklist template", detail=name)
+    db.commit()
+    return {"text": checklists.template(db, name), "custom": bool(own[name])}
+
+
+# --------------------------------------------------------------------------- onboarding and offboarding documents
+class GenerateIn(BaseModel):
+    template: str
+
+
+class PaperIn(BaseModel):
+    kind: str = Field(pattern="^(onboarding|offboarding)$")
+    name: str = Field(min_length=1, max_length=150)
+    body: str = Field(min_length=1, max_length=100000)
+
+
+class CompanyIn(BaseModel):
+    name: str = Field("", max_length=200)
+    address: str = Field("", max_length=300)
+    phone: str = Field("", max_length=60)
+    email: str = Field("", max_length=200)
+    website: str = Field("", max_length=200)
+
+
+@app.get("/api/paperwork")
+def list_paperwork(u: User = Depends(current_user), db=Depends(get_db)):
+    return {"templates": paperwork.templates(db), "placeholders": paperwork.PLACEHOLDERS, "company": paperwork.company(db)}
+
+
+@app.post("/api/checklists/{cid}/documents")
+def generate_document(cid: int, data: GenerateIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    c = get_or_404(db, Checklist, cid)
+    t = next((t for t in paperwork.templates(db) if t["slug"] == data.template and t["kind"] == c.kind), None)
+    if not t:
+        raise HTTPException(404, "Choose a document")
+    d, missing = paperwork.generate(db, c, t)
+    d.updated_by = u.email
+    db.add(d)
+    db.flush()
+    db.add(DocumentVersion(document_id=d.id, title=d.title, body=d.body, author=u.email))
+    audit(db, request, u, "create", "document", d.id, d.org_id, d.title)
+    db.commit()
+    return {"id": d.id, "title": d.title, "missing": missing}
+
+
+@app.put("/api/company")
+def save_company(data: CompanyIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    put_setting(db, "company", {k: v.strip() for k, v in data.model_dump().items()})
+    audit(db, request, u, "update", "company details")
+    db.commit()
+    return paperwork.company(db)
+
+
+@app.post("/api/paperwork")
+def add_paperwork(data: PaperIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    return _save_paper(db, request, u, f"custom-{secrets.token_hex(4)}", data)
+
+
+@app.put("/api/paperwork/{name}")
+def save_paperwork(name: str, data: PaperIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    if name not in {t["slug"] for t in paperwork.templates(db)}:
+        raise HTTPException(404, "Template not found")
+    return _save_paper(db, request, u, name, data)
+
+
+def _save_paper(db, request, u, slug, data):
+    bad = paperwork.unknown(data.body)
+    if bad:
+        raise HTTPException(400, "Unknown placeholder: " + ", ".join("{{" + x[:40] + "}}" for x in bad[:5]))
+    own = get_setting(db, "paperwork") or {}
+    own[slug] = {"kind": data.kind, "name": data.name.strip(), "body": data.body}
+    put_setting(db, "paperwork", own)
+    audit(db, request, u, "update", "document template", detail=data.name)
+    db.commit()
+    return next(t for t in paperwork.templates(db) if t["slug"] == slug)
+
+
+@app.delete("/api/paperwork/{name}")
+def delete_paperwork(name: str, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    """Deletes a template added here, or puts a built-in one back the way it was."""
+    own = get_setting(db, "paperwork") or {}
+    old = own.pop(name, None)
+    if not old:
+        raise HTTPException(404, "There are no changes to remove")
+    put_setting(db, "paperwork", own)
+    audit(db, request, u, "delete", "document template", detail=old["name"])
+    db.commit()
+    return {"ok": True}
+
+
 # --------------------------------------------------------------------------- relations
 KINDS = {"record": Record, "password": Password, "document": Document, "org": Organization}
 
@@ -1461,6 +1809,7 @@ def dashboard(u: User = Depends(current_user), db=Depends(get_db)):
                    "records": db.scalar(select(func.count(Record.id)).where(Record.archived == False)),  # noqa: E712
                    "passwords": len(pws), "documents": len(docs)},
         "expirations": expirations(db),
+        "checklists": _summaries(db, active=True),
         "rotation_due": [pw_out(p) | {"org_name": orgmap.get(p.org_id, "")} for p in pws if pw_out(p)["overdue"]],
         "stale_docs": [doc_out(d, False) | {"org_name": orgmap.get(d.org_id, "Global KB")} for d in docs if doc_out(d, False)["stale"]][:25],
         "health": sorted([{"org_id": o.id, "name": o.name, "score": org_health(db, o.id)["score"]} for o in orgs], key=lambda x: x["score"]),
@@ -1539,6 +1888,7 @@ def full_backup(request: Request, include_secrets: bool = False, u: User = Depen
         "records": rows(Record, record_out),
         "documents": rows(Document, doc_out),
         "relations": rows(Relation, lambda r: {"a_kind": r.a_kind, "a_id": r.a_id, "b_kind": r.b_kind, "b_id": r.b_id, "note": r.note}),
+        "checklists": rows(Checklist, lambda c: checklists.summary(db, c, "") | {"tasks": [checklists.task_out(t) for t in checklists.tasks_of(db, c.id)]}),
         "passwords": rows(Password, lambda p: pw_out(p) | ({"password": decrypt(p.secret_enc), "notes": decrypt(p.notes_enc)} if include_secrets else {})),
     }
     audit(db, request, u, "backup", "system", detail=f"include_secrets={include_secrets}")
@@ -1714,6 +2064,7 @@ class AlertsIn(BaseModel):
     rotations: bool = True
     sync_failures: bool = True
     backups: bool = True
+    checklists: bool = True
     email_to: str = ""
     email_from: str = ""
     smtp_host: str = ""

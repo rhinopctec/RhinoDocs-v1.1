@@ -66,6 +66,9 @@ jobs:
       - name: Test client portal, files, diagram and single sign-on
         run: python3 tests/access_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 
+      - name: Test client onboarding and offboarding
+        run: python3 tests/checklists_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
+
       - name: Test authenticator sign-in
         run: python3 tests/authenticator_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 

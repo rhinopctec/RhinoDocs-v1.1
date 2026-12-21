@@ -1,7 +1,7 @@
 services:
   rhinodocs:
     build: .
-    image: rhinopctec/rhinodocs:1.4.0
+    image: rhinopctec/rhinodocs:1.5.0
     container_name: rhinodocs
     restart: unless-stopped
     env_file: .env

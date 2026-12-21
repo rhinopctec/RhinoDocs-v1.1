@@ -50,6 +50,7 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **Relationships** | Link anything to anything (server ↔ admin password ↔ backup job ↔ runbook ↔ vendor). Reverse links from fields show automatically ("what lives at this location?"). |
 | **Files** | Attach diagrams, PDFs and photos to assets, documents and organizations. |
 | **Network diagram** | Drawn for each organization from the links between its items, with monitoring status. |
+| **Client onboarding and offboarding** | Checklists with due dates and owners, and a generator for letters, handover documents and sign-offs. |
 | **Client portal** | Read-only access for a customer to their own organization. |
 | **Global search** | Ctrl+K from anywhere. Searches names, every field (IPs, serials, MACs, hostnames), tags, usernames, URLs, document bodies. |
 | **Documentation Health score** | 0-100 per org: required fields, coverage of core areas, stale docs, overdue password rotation, expired items, with a clickable action list. |
@@ -57,7 +58,7 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **IT Environment Handbook** | One click exports an org's entire documentation to Markdown (no secrets) for handoffs, audits or offline copies. |
 | **Integrations** | Read-only and scheduled: Microsoft 365, Zammad, Zabbix, Uptime Kuma, Checkmk, Wazuh, Proxmox, VMware, UniFi, Veeam, Datto, RhinoConnect, TeamViewer, AnyDesk, Snipe-IT and TacticalRMM. A device found in several services stays one record. |
 | **One-time imports** | IT Glue, Hudu and Vaultwarden / Bitwarden. |
-| **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups and integrations that stop syncing. |
+| **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups, overdue onboarding tasks and integrations that stop syncing. |
 | **REST API** | Everything is scriptable. API keys per user; interactive docs at `/api/docs`. Works with n8n, PowerShell, Wazuh active responses. |
 | **Security** | Optional single sign-on (Entra ID, Keycloak, other OpenID Connect), optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer/client), full audit log, non-root read-only container. |
 
@@ -117,6 +118,30 @@ Add a user with the **Client** role and choose their organization. They can see 
 | The network diagram of those assets | Monitoring status, management links and remote access IDs |
 
 Select **Preview portal** on an organization to see what its clients see. Before going back to a version older than 1.4.0, disable client users, because older versions don't know the role.
+
+## Client onboarding and offboarding
+
+Open **On & offboarding** in the menu, or the tab with that name on a client.
+
+1. Select **Start onboarding** or **Start offboarding**, then choose the client and the go-live date or last day. Onboarding can create the client for you.
+2. Work through the checklist. Each task has a due date, and you can assign it, add notes or mark it as not needed. If the main date changes, open tasks move with it.
+3. Select **Finish** when nothing is left. The client's status becomes Active, or Offboarded.
+
+An offboarding also shows what is still open in RhinoDocs: portal users, integrations, shared documents and saved passwords. Finishing doesn't remove these for you.
+
+**Documents:** On a checklist, select **Generate** to create a document filled in with the client's details:
+
+| Onboarding | Offboarding |
+|---|---|
+| Welcome letter | Offboarding confirmation letter |
+| Onboarding plan | Handover document |
+| Information request form | Access removal record |
+| Authorization letter to the previous provider | Handover receipt and sign-off |
+| Onboarding sign-off | |
+
+Each one is saved under the client's documents, where you can edit it, share it in the portal, or print it and save it as PDF. Anything missing appears in [brackets]. Passwords are never included. These are starting points, so read each one before you send it, and have a lawyer check any you rely on as an agreement.
+
+**Make them yours:** Admins can change both task lists and every document under **On & offboarding → Task lists** and **Document templates**. Enter your company details there first, because the letters use them.
 
 ## Integrations
 
@@ -188,6 +213,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.5.0** - Client onboarding and offboarding checklists, with a document generator.
 - **1.4.0** - Single sign-on, file attachments, client portal and network diagram.
 - **1.3.0** - Scheduled integrations, IT Glue / Hudu / Vaultwarden imports, and email, Teams and Slack alerts.
 - **1.2.0** - Optional authenticator app codes at sign-in, with recovery codes and admin reset.

@@ -248,3 +248,10 @@ td.nowrap{white-space:nowrap}
 .diagram .node.bad rect{stroke:var(--bad)}.diagram .ok circle{fill:var(--ok)}.diagram .warn circle{fill:var(--warn)}.diagram .bad circle{fill:var(--bad)}
 @media print{.diagram svg{max-width:100%;height:auto}}
 @media print{.side,.top,.btn,.tabs{display:none!important}.layout{display:block}body{background:#fff}.card{box-shadow:none}}
+.tick{width:20px;height:20px;border:1.5px solid var(--line-strong);border-radius:5px;background:var(--surface);display:grid;place-items:center;padding:0;cursor:pointer;color:#fff}
+.tick .ic{width:14px;height:14px}.tick:hover{border-color:var(--brand)}.tick:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.tick.done{background:var(--ok);border-color:var(--ok)}.tick.skipped{background:var(--surface-2);color:var(--muted)}.tick:disabled{cursor:default}
+.tasks td{vertical-align:top}.tasks td:first-child{width:36px;padding-right:0}.tasks tr.off b{font-weight:500;color:var(--muted)}
+.tasks .wh{width:1%;white-space:nowrap;text-align:right}
+.md-body td{min-width:60px}
+@media print{body.doc-print .side-panel>div:last-child,body.doc-print .crumbs,body.doc-print .page-head .sub,body.doc-print .page-head .badge,body.doc-print.titled .page-head{display:none!important}body.doc-print .side-panel{display:block}body.doc-print .card{border:none}body.doc-print .card-b{padding:0!important}body.doc-print .content{padding:0}.md-body tr{break-inside:avoid}.md-body h1,.md-body h2,.md-body h3{break-after:avoid}}

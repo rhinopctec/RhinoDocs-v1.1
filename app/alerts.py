@@ -12,12 +12,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from sqlalchemy import select
 
+from . import checklists
 from .core import (APP_NAME, EXPIRY_WARN_DAYS, Connection, ExternalLink, Organization, Password, Record,
                    RecordType, get_setting, put_setting, utcnow)
 
 DEFAULTS = {
     "enabled": False, "days": 30, "hour": 8, "timezone": "UTC", "weekly": False, "app_url": "",
-    "expirations": True, "rotations": True, "sync_failures": True, "backups": True,
+    "expirations": True, "rotations": True, "sync_failures": True, "backups": True, "checklists": True,
     "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
     "smtp_user": "", "smtp_password": "", "teams_url": "", "slack_url": "",
 }
@@ -93,6 +94,8 @@ def collect(db, cfg):
         for link, r in db.execute(select(ExternalLink, Record).join(Record, Record.id == ExternalLink.obj_id)
                                   .where(ExternalLink.kind == "record", ExternalLink.state == "bad", Record.type_id == backup)):
             out.append(("Backup problems", f"bak:{link.id}", "bad", f"{orgs.get(r.org_id, '')}: {r.name} - {link.detail}"))
+    if cfg["checklists"]:
+        out += [("Onboarding and offboarding", key, "overdue", text) for key, text in checklists.overdue(db, orgs)]
     return out
 
 

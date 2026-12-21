@@ -331,6 +331,37 @@ class Ticket(Base):
     updated: Mapped[str] = mapped_column(String(40), default="")
 
 
+class Checklist(Base):
+    """Onboarding or offboarding of one client."""
+    __tablename__ = "checklists"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    kind: Mapped[str] = mapped_column(String(20))  # onboarding | offboarding
+    target: Mapped[str] = mapped_column(String(10))  # go-live date or last day, YYYY-MM-DD
+    owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # who leads it
+    prev_status: Mapped[str] = mapped_column(String(40), default="Active")  # the organization's status before this started
+    created: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+    finished: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    finished_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class ChecklistTask(Base):
+    __tablename__ = "checklist_tasks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    checklist_id: Mapped[int] = mapped_column(Integer, index=True)
+    section: Mapped[str] = mapped_column(String(200), default="")
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str] = mapped_column(Text, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    due: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD, or empty
+    owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # empty = whoever leads the checklist
+    state: Mapped[str] = mapped_column(String(10), default="open")  # open | done | skipped
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    done_by: Mapped[str] = mapped_column(String(200), default="")
+
+
 class Audit(Base):
     __tablename__ = "audit"
     id: Mapped[int] = mapped_column(primary_key=True)
