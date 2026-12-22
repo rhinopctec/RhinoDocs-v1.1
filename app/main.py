@@ -1,4 +1,5 @@
 """RhinoDocs - IT documentation platform API + web UI."""
+import base64
 import json
 import os
 import re
@@ -17,14 +18,14 @@ from sqlalchemy import String, cast, func, or_, select
 from . import alerts, checklists, connectors, integrations, paperwork, portal, sso, sync, totp
 from .alerts import expirations
 from .core import (APP_NAME, COOKIE_SECURE, FILES_DIR, MAX_UPLOAD_MB, STALE_DOC_DAYS, ApiKey, Attachment,
-                   Audit, Base, Checklist, ChecklistTask, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
+                   Audit, Base, BrandedDocument, Checklist, ChecklistTask, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
                    Organization, Password, Record, RecordType, Relation, SessionLocal, SessionToken,
                    SharedDocument, SsoIdentity, Ticket, User, UserTotp, check_pw, decrypt,
                    encrypt, engine, get_setting, hash_pw, new_session_token, put_setting,
                    session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -663,6 +664,7 @@ def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(
             _drop_relations(db, kind, x.id)
             if kind == "document":
                 _unshare(db, x.id)
+                _unbrand(db, x.id)
             for link in db.scalars(select(ExternalLink).where(ExternalLink.kind == kind, ExternalLink.obj_id == x.id)):
                 db.delete(link)
             db.delete(x)
@@ -1008,20 +1010,48 @@ def create_doc(data: DocIn, request: Request, u: User = Depends(editor), db=Depe
     return doc_out(d)
 
 
+def _letterhead(db, did):
+    return paperwork.letterhead(db) if db.get(BrandedDocument, did) else None
+
+
 @app.get("/api/documents/{did}")
 def get_doc(did: int, u: User = Depends(current_user), db=Depends(get_db)):
     d = get_or_404(db, Document, did)
-    return doc_out(d, True, db.get(Organization, d.org_id) if d.org_id else None) | {"shared": bool(db.get(SharedDocument, did))}
+    return doc_out(d, True, db.get(Organization, d.org_id) if d.org_id else None) | {
+        "shared": bool(db.get(SharedDocument, did)), "letterhead": _letterhead(db, did)}
 
 
 class ShareIn(BaseModel):
     shared: bool
 
 
+class BrandedIn(BaseModel):
+    branded: bool
+
+
 def _unshare(db, did):
     row = db.get(SharedDocument, did)
     if row:
         db.delete(row)
+
+
+def _unbrand(db, did):
+    row = db.get(BrandedDocument, did)
+    if row:
+        db.delete(row)
+
+
+@app.put("/api/documents/{did}/branded")
+def brand_doc(did: int, data: BrandedIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    """Add or remove the company letterhead."""
+    d = get_or_404(db, Document, did)
+    if data.branded:
+        db.merge(BrandedDocument(document_id=did))
+    else:
+        _unbrand(db, did)
+    audit(db, request, u, "update", "document", did, d.org_id, f"{d.title}: letterhead {'added' if data.branded else 'removed'}")
+    db.commit()
+    return {"ok": True}
 
 
 @app.put("/api/documents/{did}/shared")
@@ -1082,6 +1112,7 @@ def delete_doc(did: int, request: Request, u: User = Depends(editor), db=Depends
         db.delete(v)
     _drop_relations(db, "document", did)
     _unshare(db, did)
+    _unbrand(db, did)
     gone = _drop_files(db, "document", did)
     db.delete(d)
     audit(db, request, u, "delete", "document", did, d.org_id, d.title)
@@ -1244,7 +1275,7 @@ def portal_document(did: int, org: Organization = Depends(portal_org), db=Depend
     d = portal.shared_document(db, org.id, did)
     if not d:
         raise HTTPException(404, "Document not found")
-    return {"id": d.id, "title": d.title, "body": d.body, "updated": iso(d.updated)}
+    return {"id": d.id, "title": d.title, "body": d.body, "updated": iso(d.updated), "letterhead": _letterhead(db, did)}
 
 
 @app.get("/api/portal/files/{fid}")
@@ -1558,7 +1589,8 @@ class CompanyIn(BaseModel):
 
 @app.get("/api/paperwork")
 def list_paperwork(u: User = Depends(current_user), db=Depends(get_db)):
-    return {"templates": paperwork.templates(db), "placeholders": paperwork.PLACEHOLDERS, "company": paperwork.company(db)}
+    return {"templates": paperwork.templates(db), "placeholders": paperwork.PLACEHOLDERS, "company": paperwork.company(db),
+            "letterhead": paperwork.letterhead(db)}
 
 
 @app.post("/api/checklists/{cid}/documents")
@@ -1571,6 +1603,8 @@ def generate_document(cid: int, data: GenerateIn, request: Request, u: User = De
     d.updated_by = u.email
     db.add(d)
     db.flush()
+    if t["slug"] not in paperwork.FROM_CLIENT:
+        db.add(BrandedDocument(document_id=d.id))
     db.add(DocumentVersion(document_id=d.id, title=d.title, body=d.body, author=u.email))
     audit(db, request, u, "create", "document", d.id, d.org_id, d.title)
     db.commit()
@@ -1583,6 +1617,31 @@ def save_company(data: CompanyIn, request: Request, u: User = Depends(admin), db
     audit(db, request, u, "update", "company details")
     db.commit()
     return paperwork.company(db)
+
+
+class BrandingIn(BaseModel):
+    color: str = Field(pattern="^#[0-9a-fA-F]{6}$")
+    logo: Optional[str] = Field(None, max_length=1_400_000)  # a data: address, "" for the built-in logo, or nothing to keep the current one
+
+
+@app.put("/api/branding")
+def save_branding(data: BrandingIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    own = {"logo": (get_setting(db, "branding") or {}).get("logo", ""), "color": data.color.lower()}
+    if data.logo is not None:
+        own["logo"] = ""
+    if data.logo:
+        try:
+            raw = base64.b64decode(data.logo.partition(",")[2], validate=True)
+        except ValueError:
+            raw = b""
+        mime = _file_type(raw[:16])
+        if not mime.startswith("image/"):
+            raise HTTPException(400, "Choose a PNG, JPEG, GIF or WebP image")
+        own["logo"] = f"data:{mime};base64,{base64.b64encode(raw).decode()}"
+    put_setting(db, "branding", own)
+    audit(db, request, u, "update", "document branding")
+    db.commit()
+    return paperwork.letterhead(db)
 
 
 @app.post("/api/paperwork")

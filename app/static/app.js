@@ -509,9 +509,9 @@ async function pageDoc(id) {
   const trail = d.org_id ? [[d.org_name, "#/org/" + d.org_id], ["Documents", `#/org/${d.org_id}/documents`], [d.folder]] : [["Knowledge Base", "#/kb"], [d.folder]];
   return pageHead({
     trail, title: esc(d.title), extra: (d.shared ? ` <span class="badge ok">Shared</span>` : "") + (d.stale ? ` <span class="badge warn">Review due</span>` : ""), sub: `Updated ${fmt(d.updated)} by ${esc(d.updated_by)} · Last reviewed ${fmtD(d.reviewed)}`,
-    actions: (canEdit() ? lbtn("Edit", `#/doc/${id}/edit`, "", "pencil") + btn("Mark reviewed", "reviewed", `data-id="${id}"`, "", "check") + (d.org_id ? btn(d.shared ? "Stop sharing" : "Share with client", "shareDoc", `data-id="${id}" data-on="${d.shared ? "" : 1}"`, "", d.shared ? "eye-off" : "eye") : "") : "") + btn("History", "versions", `data-id="${id}"`, "", "history") + btn("Print or save as PDF", "printDoc", "", "", "printer") +
+    actions: (canEdit() ? lbtn("Edit", `#/doc/${id}/edit`, "", "pencil") + btn("Mark reviewed", "reviewed", `data-id="${id}"`, "", "check") + (d.org_id ? btn(d.shared ? "Stop sharing" : "Share with client", "shareDoc", `data-id="${id}" data-on="${d.shared ? "" : 1}"`, "", d.shared ? "eye-off" : "eye") : "") : "") + btn("History", "versions", `data-id="${id}"`, "", "history") + (canEdit() ? btn(d.letterhead ? "Remove letterhead" : "Add letterhead", "brandDoc", `data-id="${id}" data-on="${d.letterhead ? "" : 1}"`, "", "tag") : "") + btn("Print or save as PDF", "printDoc", "", "", "printer") +
       (canEdit() ? btn("Delete", "delDoc", `data-id="${id}" data-org="${d.org_id || ""}"`, "danger", "trash-2") : "")
-  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px">${md(d.body) || '<span class="muted">This document is empty.</span>'}</div></div><div>${await filesCard("document", id, !!d.org_id)}${await relationsCard("document", id)}</div></div>`;
+  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px${accent(d.letterhead)}">${letterhead(d.letterhead)}${md(d.body) || '<span class="muted">This document is empty.</span>'}</div></div><div>${await filesCard("document", id, !!d.org_id)}${await relationsCard("document", id)}</div></div>`;
 }
 async function pageDocEdit(id, orgKey) {
   const d = id ? await GET("/api/documents/" + id) : { title: "", folder: "General", body: "", tags: "", review_days: 0, org_id: orgKey === "kb" ? null : +orgKey };
@@ -920,9 +920,17 @@ F.genDoc = async (f, d) => {
   const r = await POST(`/api/checklists/${d.cid}/documents`, { template: d.template }); closeModal(); location.hash = "#/doc/" + r.id;
   toast(r.missing.length ? `Fill in the parts in [brackets]: ${r.missing.join(", ")}` : "Document created");
 };
+const accent = b => b ? ";--accent:" + b.color : "";
+function letterhead(b) {
+  if (!b) return "";
+  const lines = [b.address, [b.phone, b.email].filter(Boolean).join(" · "), b.website].filter(Boolean);
+  return `<header class="letterhead"><img src="${esc(b.logo)}" alt="${esc(b.name || "Company logo")}">${b.name || lines.length ? `<div>${b.name ? `<b>${esc(b.name)}</b>` : ""}${lines.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}</header>`;
+}
+A.brandDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/branded`, { branded: !!el.dataset.on }); toast(el.dataset.on ? "Letterhead added" : "Letterhead removed"); route(); };
 A.printDoc = () => {
+  const root = document.documentElement, theme = root.dataset.theme; root.dataset.theme = "light"; // dark mode would print pale text
   document.body.classList.add("doc-print"); document.body.classList.toggle("titled", !!$(".md-body h1"));
-  window.print(); document.body.classList.remove("doc-print", "titled");
+  window.print(); document.body.classList.remove("doc-print", "titled"); if (theme) root.dataset.theme = theme; else delete root.dataset.theme;
 };
 function taskListsPage(t) {
   return `<p class="muted small">One task per line: <code>days | task | details</code>. Days count from the go-live date or last day, so -7 is a week before. Leave the days empty for no due date. Lines starting with # are sections. Changes apply to checklists you start from now on.</p>
@@ -933,11 +941,28 @@ F.saveTaskList = async (f, d) => { if (!d.text.trim()) throw new Error("Add at l
 A.resetTaskList = async el => { if (!confirm("Replace your list with the built-in one?")) return; await PUT("/api/checklist-templates/" + el.dataset.kind, { text: "" }); toast("Built-in list restored"); route(); };
 function paperworkPage(p) {
   const co = p.company, f = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" value="${esc(co[k])}" placeholder="${ph}"></div>`;
-  return card("Your company details", `<form data-form="saveCompany"><p class="muted" style="margin-top:0">Used in letters and forms.</p><div class="formgrid">${f("name", "Company name", "Example IT")}${f("address", "Address", "1 Main St, Springfield, IL 62701")}${f("phone", "Support phone", "555-0100")}${f("email", "Support email", "support@example.com")}${f("website", "Website", "example.com")}</div><button class="btn primary">Save details</button></form>`) + `<div style="height:16px"></div>` +
+  return card("Your company details", `<form data-form="saveCompany"><p class="muted" style="margin-top:0">Used in letters and forms.</p><div class="formgrid">${f("name", "Company name", "Example IT")}${f("address", "Address", "1 Main St, Springfield, IL 62701")}${f("phone", "Support phone", "555-0100")}${f("email", "Support email", "support@example.com")}${f("website", "Website", "example.com")}</div><button class="btn primary">Save details</button></form>`) + `<div style="height:16px"></div>` + brandingCard(p.letterhead) + `<div style="height:16px"></div>` +
     card("Document templates", `<table><tr><th>Document</th><th>Used for</th><th>Source</th><th></th></tr>${p.templates.map(t => `<tr><td class="strong">${esc(t.name)}</td><td>${kindBadge(t.kind)}</td><td>${t.builtin ? `<span class="badge ${t.changed ? "ok" : ""}">${t.changed ? "Customized" : "Built-in"}</span>` : '<span class="badge ok">Added here</span>'}</td>
       <td class="num nowrap">${btn("Edit", "paperForm", `data-k="${esc(t.slug)}"`, "sm")}${!t.builtin || t.changed ? " " + btn(t.builtin ? "Restore" : "Delete", "paperDel", `data-k="${esc(t.slug)}" data-b="${t.builtin ? 1 : ""}"`, "sm danger") : ""}</td></tr>`).join("")}</table>`, { flush: true, actions: btn("Add template", "paperForm", "", "sm primary", "plus") });
 }
-F.saveCompany = async (f, d) => { await PUT("/api/company", d); toast("Company details saved"); };
+function brandingCard(b) {
+  return card("Branding", `<form data-form="saveBranding"><p class="muted" style="margin-top:0">Shown at the top of generated documents, on screen, in the client portal and in PDFs.</p>
+    <div class="md-body letterhead-preview" style="--accent:${b.color}">${letterhead(b)}</div>
+    <div class="formgrid"><div class="f"><label>Logo</label><input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp"><div class="hint">Up to 1 MB. A wide logo on a white or transparent background looks best.</div></div>
+    <div class="f"><label>Accent color</label><input type="color" name="color" value="${b.color}" style="width:72px;height:36px;padding:3px"></div></div>
+    <div class="row"><button class="btn primary">Save branding</button>${b.own_logo ? btn("Use the built-in logo", "resetLogo") : ""}</div></form>`);
+}
+F.saveBranding = async f => {
+  const file = f.elements.logo.files[0]; let logo = null;
+  if (file) {
+    if (file.size > 1024 * 1024) throw new Error("The logo can be up to 1 MB");
+    logo = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("The file couldn't be read")); r.readAsDataURL(file); });
+  }
+  await PUT("/api/branding", { color: f.elements.color.value, logo }); toast("Branding saved"); await stay();
+};
+A.resetLogo = async () => { await PUT("/api/branding", { color: S.paper.letterhead.color, logo: "" }); toast("Built-in logo restored"); await stay(); };
+F.saveCompany = async (f, d) => { await PUT("/api/company", d); toast("Company details saved"); await stay(); };
+
 A.paperForm = el => {
   const t = S.paper.templates.find(x => x.slug === el.dataset.k) || { kind: "onboarding", body: "# Title\n\nDear {{contact}},\n" };
   formModal(t.slug ? `Edit ${esc(t.name)}` : "Add a document template", "savePaper", `<input type="hidden" name="slug" value="${esc(t.slug)}"><div class="formgrid"><div class="f"><label>Name</label><input name="name" required maxlength="150" value="${esc(t.name)}"></div>
@@ -1027,7 +1052,7 @@ async function pagePortal(oid, tab = "overview", item) {
   }
   if (tab === "doc") {
     const x = await GET(`/api/portal/documents/${+item}${q}`);
-    return head + card(esc(x.title), `<div class="md-body" style="padding:8px 12px">${md(x.body)}</div>`, { meta: `Updated ${fmtD(x.updated)}`, actions: btn("Print", "print", "", "sm", "printer") }) + its("document", x.id);
+    return head + card(esc(x.title), `<div class="md-body" style="padding:8px 12px${accent(x.letterhead)}">${letterhead(x.letterhead)}${md(x.body)}</div>`, { meta: `Updated ${fmtD(x.updated)}`, actions: btn("Print or save as PDF", "printDoc", "", "sm", "printer") }) + its("document", x.id);
   }
   if (tab === "documents") return head + card("", docs, { flush: true });
   if (tab === "files") return head + card("", files(d.files) || empty("No files have been shared with you yet.", "folder"), { flush: true });

@@ -14,6 +14,9 @@ from .core import Document, Organization, Password, Record, RecordType, User, ge
 
 COMPANY = {"name": "Company name", "address": "Address", "phone": "Support phone", "email": "Support email", "website": "Website"}
 
+LOGO, COLOR = "/static/letterhead.png", "#ff7a00"
+FROM_CLIENT = {"provider-authorization"}  # the client sends these, so they don't get our letterhead
+
 PLACEHOLDERS = {
     "client": "Client name", "client_address": "First location's address", "contact": "Primary contact's name",
     "contact_title": "Primary contact's title", "contact_email": "Primary contact's email",
@@ -27,7 +30,7 @@ PLACEHOLDERS = {
     "vendors": "Table: vendors", "credentials": "Table: account names, without passwords",
 }
 
-LETTERHEAD = "**{{company}}**  \n{{company_address}}  \n{{company_phone}} · {{company_email}}\n\n{{date}}\n\n"
+DATED = "{{date}}\n\n"
 ADDRESSEE = "{{contact}}  \n{{client}}  \n{{client_address}}\n\n"
 SIGN_OFF = "\n\nSincerely,\n\n<br><br>\n\n{{lead}}  \n{{company}}  \n{{lead_email}}\n"
 
@@ -37,7 +40,7 @@ def signatures(*who):
 
 
 BUILT_IN = {
-    "welcome-letter": ("onboarding", "Welcome letter", LETTERHEAD + ADDRESSEE + """# Welcome to {{company}}
+    "welcome-letter": ("onboarding", "Welcome letter", DATED + ADDRESSEE + """# Welcome to {{company}}
 
 Dear {{contact}},
 
@@ -179,7 +182,7 @@ This authorization is valid until we withdraw it in writing.
 By signing, both parties agree that this is an accurate record of the onboarding.
 """ + signatures("{{client}}", "{{company}}")),
 
-    "offboarding-letter": ("offboarding", "Offboarding confirmation letter", LETTERHEAD + ADDRESSEE + """# Ending our services
+    "offboarding-letter": ("offboarding", "Offboarding confirmation letter", DATED + ADDRESSEE + """# Ending our services
 
 Dear {{contact}},
 
@@ -312,6 +315,12 @@ def company(db):
     if not own.get("name"):
         own["name"] = db.scalar(select(Organization.name).where(Organization.org_type == "Internal").order_by(Organization.id)) or ""
     return {k: own.get(k, "") for k in COMPANY}
+
+
+def letterhead(db):
+    """What goes at the top of a branded document. Always the current details, so a new logo reaches old documents too."""
+    own = get_setting(db, "branding") or {}
+    return company(db) | {"logo": own.get("logo") or LOGO, "color": own.get("color") or COLOR, "own_logo": bool(own.get("logo"))}
 
 
 def day(iso):

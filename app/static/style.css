@@ -254,4 +254,10 @@ td.nowrap{white-space:nowrap}
 .tasks td{vertical-align:top}.tasks td:first-child{width:36px;padding-right:0}.tasks tr.off b{font-weight:500;color:var(--muted)}
 .tasks .wh{width:1%;white-space:nowrap;text-align:right}
 .md-body td{min-width:60px}
+.letterhead{display:flex;justify-content:space-between;align-items:center;gap:24px;background:#fff;color:#33363d;border-bottom:3px solid var(--accent);padding:0 0 14px;margin-bottom:24px;font-size:12px;line-height:1.5;-webkit-print-color-adjust:exact;print-color-adjust:exact;break-inside:avoid}
+.letterhead img{max-width:300px;max-height:76px;object-fit:contain}.letterhead div{text-align:right;overflow-wrap:anywhere}.letterhead b,.letterhead span{display:block}.letterhead b{font-size:13px;color:#141416}
+.letterhead+h1,.letterhead+h2{margin-top:0}.letterhead~table{border-top:2px solid var(--accent)}
+.letterhead-preview{background:#fff;border:1px solid var(--line);border-radius:8px;padding:16px;margin-bottom:16px}.letterhead-preview .letterhead{margin:0}
+[data-theme=dark] .card .md-body>.letterhead,[data-theme=dark] .card-b.md-body>.letterhead{padding:14px;border-radius:6px 6px 0 0}
+@media(max-width:600px){.letterhead{flex-direction:column;align-items:flex-start}.letterhead div{text-align:left}}
 @media print{body.doc-print .side-panel>div:last-child,body.doc-print .crumbs,body.doc-print .page-head .sub,body.doc-print .page-head .badge,body.doc-print.titled .page-head{display:none!important}body.doc-print .side-panel{display:block}body.doc-print .card{border:none}body.doc-print .card-b{padding:0!important}body.doc-print .content{padding:0}.md-body tr{break-inside:avoid}.md-body h1,.md-body h2,.md-body h3{break-after:avoid}}

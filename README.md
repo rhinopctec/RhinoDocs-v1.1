@@ -143,6 +143,10 @@ Each one is saved under the client's documents, where you can edit it, share it 
 
 **Make them yours:** Admins can change both task lists and every document under **On & offboarding → Task lists** and **Document templates**. Enter your company details there first, because the letters use them.
 
+**Your branding:** Generated documents get a letterhead with your logo, accent color and company details, on screen, in the client portal and in the PDF. It comes with the RhinoPCTec logo. To use another, go to **On & offboarding → Document templates → Branding** and choose a PNG, JPEG, GIF or WebP image of up to 1 MB. A wide logo on a white or transparent background looks best. Changes also apply to documents you already have, so save a PDF of anything you need to keep as it was sent.
+
+To add the letterhead to any other document, open it and select **Add letterhead**. The authorization letter doesn't get one, because it comes from the client.
+
 ## Integrations
 
 Go to **Administration → Integrations → Add integration**. **For step-by-step instructions for each service, see the [Integrations Guide](docs/INTEGRATIONS.md).** Each form says where to find the key it needs and which read-only role to use. Saved keys are encrypted with your vault key.
@@ -213,6 +217,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.6.0** - Your logo, color and contact details on generated documents.
 - **1.5.0** - Client onboarding and offboarding checklists, with a document generator.
 - **1.4.0** - Single sign-on, file attachments, client portal and network diagram.
 - **1.3.0** - Scheduled integrations, IT Glue / Hudu / Vaultwarden imports, and email, Teams and Slack alerts.

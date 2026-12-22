@@ -156,6 +156,12 @@ class SharedDocument(Base):
     document_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
 
 
+class BrandedDocument(Base):
+    """Documents shown and printed with the company letterhead."""
+    __tablename__ = "branded_documents"
+    document_id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+
+
 class Attachment(Base):
     """A file in FILES_DIR, attached to a record, document or organization."""
     __tablename__ = "attachments"

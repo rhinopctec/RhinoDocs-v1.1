@@ -142,6 +142,28 @@ for x in [x["slug"] for x in templates if x["kind"] == "onboarding"]:
     check(f"generates {x}", "{{" not in d["body"] and "SECRET" not in d["body"], d["body"][:300])
 check("a document for the other kind is refused", ed.api("POST", f"/api/checklists/{cid}/documents", {"template": "handover"})[0] == 404)
 
+# --- branding
+PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+wl, _ = make(cid, "welcome-letter")
+head = lambda i=wl["id"]: ed.need("GET", f"/api/documents/{i}")["letterhead"]  # noqa: E731
+check("generated documents have the letterhead", head() and head()["name"] == "Example IT" and head()["phone"] == "555-0100" and head()["color"] == "#ff7a00", head())
+check("the built-in logo is there", urllib.request.urlopen(BASE + head()["logo"]).read(4) == b"\x89PNG")
+check("a letter from the client has no letterhead", make(cid, "provider-authorization")[1]["letterhead"] is None)
+check("other documents have none until it's added", ed.need("POST", "/api/documents", {"org_id": org, "title": "Plain", "body": "x"}).get("letterhead") is None)
+brand = lambda **b: admin.api("PUT", "/api/branding", b)  # noqa: E731
+check("only admins change the branding", ed.api("PUT", "/api/branding", {"color": "#000000"})[0] == 403)
+check("own logo and color are used", brand(color="#0A5BD3", logo="data:text/html;base64," + PIXEL)[0] == 200 and head()["logo"] == "data:image/png;base64," + PIXEL and head()["color"] == "#0a5bd3", head())
+check("changing the color keeps the logo", brand(color="#112233")[0] == 200 and head()["own_logo"] and head()["color"] == "#112233")
+bad = [brand(color="#112233", logo="data:image/png;base64,PHN2Zz4="), brand(color="#112233", logo="data:image/png;base64,%%%"), brand(color="red;x:url(//a)"), brand(color="#112233", logo="x" * 1500000)]
+check("anything that isn't an image or color is refused", [s for s, _ in bad] == [400, 400, 422, 422] and head()["own_logo"], bad)
+check("the built-in logo can be put back", brand(color="#ff7a00", logo="")[0] == 200 and head()["logo"] == "/static/letterhead.png")
+ed.need("PUT", f"/api/documents/{wl['id']}/branded", {"branded": False})
+check("the letterhead can be removed", head() is None)
+ed.need("PUT", f"/api/documents/{wl['id']}/branded", {"branded": True})
+ed.need("PUT", f"/api/documents/{wl['id']}/shared", {"shared": True})
+check("and added, also in the portal", head() and admin.need("GET", f"/api/portal/documents/{wl['id']}?org_id={org}")["letterhead"] == head())
+ed.need("PUT", f"/api/documents/{wl['id']}/shared", {"shared": False})
+
 # --- finish and reopen
 s, e = ed.api("POST", f"/api/checklists/{cid}/finish")
 check("can't finish with tasks left", s == 400 and "tasks left" in e["detail"], e)
@@ -199,9 +221,9 @@ check("the export has checklists", any(x["org_id"] == org and x["tasks"] for x i
 admin.need("DELETE", f"/api/orgs/{org}")
 admin.need("DELETE", f"/api/orgs/{c2['org_id']}")
 left = in_app("""from sqlalchemy import func, select
-from app.core import Checklist, ChecklistTask, SessionLocal
-with SessionLocal() as db: print(db.scalar(select(func.count(Checklist.id))), db.scalar(select(func.count(ChecklistTask.id))))""")
-check("deleting a client removes its checklists", left == "0 0", left)
+from app.core import BrandedDocument, Checklist, ChecklistTask, SessionLocal
+with SessionLocal() as db: print(db.scalar(select(func.count(Checklist.id))), db.scalar(select(func.count(ChecklistTask.id))), db.scalar(select(func.count(BrandedDocument.document_id))))""")
+check("deleting a client removes its checklists and letterhead marks", left == "0 0 0", left)
 log = {a["action"] for a in admin.need("GET", "/api/audit?limit=1000")}
 check("changes are logged", {"task", "finish", "reopen"} <= log, log)
 logs = subprocess.run(["docker", "logs", APP], capture_output=True, text=True)
