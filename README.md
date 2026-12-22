@@ -217,6 +217,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.6.1** - Browsers load the new version right after an update.
 - **1.6.0** - Your logo, color and contact details on generated documents.
 - **1.5.0** - Client onboarding and offboarding checklists, with a document generator.
 - **1.4.0** - Single sign-on, file attachments, client portal and network diagram.

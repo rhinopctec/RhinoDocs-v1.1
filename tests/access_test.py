@@ -338,6 +338,17 @@ log = [(a["action"], a["detail"]) for a in admin.need("GET", "/api/audit?limit=5
 check("sign-ins and failures are logged", ("login", "single sign-on") in log and sum(a == "sso_failed" for a, _ in log) > 8)
 admin.need("PUT", "/api/sso", {"enabled": False})
 check("turning it off removes the button", admin.need("GET", "/api/setup")["sso"] == "")
+
+# --- browsers must not keep running old files after an update
+_, h, page = admin.raw("GET", "/")
+version = admin.need("GET", "/health")["version"]
+links = re.findall(r'(?:src|href)="(/static/[^"]+\.(?:js|css)[^"]*)"', page.decode())
+check("the page asks for this version's files", len(links) == 4 and all(x.endswith("?v=" + version) for x in links) and h["Cache-Control"] == "no-cache", links)
+got = [admin.raw("GET", x) for x in links]
+check("browsers check for changes", all(s == 200 and h["Cache-Control"] == "no-cache" and h["ETag"] for s, h, _ in got))
+s, h, body = admin.raw("GET", links[0], headers={"If-None-Match": got[0][1]["ETag"]})
+check("unchanged files aren't sent again", s == 304 and not body and h["Cache-Control"] == "no-cache", (s, len(body)))
+
 out = subprocess.run(["docker", "logs", APP], capture_output=True, text=True)
 check("no crashes in the log", "Traceback" not in out.stdout + out.stderr, (out.stdout + out.stderr)[-3000:])
 sys.exit(f"{len(fails)} failed: {fails}" if fails else 0)

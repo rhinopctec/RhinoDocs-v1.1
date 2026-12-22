@@ -25,7 +25,7 @@ from .core import (APP_NAME, COOKIE_SECURE, FILES_DIR, MAX_UPLOAD_MB, STALE_DOC_
                    session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -57,6 +57,8 @@ async def security_headers(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"  # keep a copy, but ask whether it changed before using it
     if not request.url.path.startswith("/api/docs"):
         resp.headers["Content-Security-Policy"] = (
             "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; "
@@ -2195,4 +2197,7 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 @app.get("/")
 def index():
-    return FileResponse(os.path.join(STATIC, "index.html"))
+    """The version in each address makes browsers and proxies fetch the new files after an update."""
+    with open(os.path.join(STATIC, "index.html"), encoding="utf-8") as f:
+        page = re.sub(r'(="/static/[^"]+\.(?:js|css))"', rf'\1?v={VERSION}"', f.read())
+    return Response(page, media_type="text/html")
