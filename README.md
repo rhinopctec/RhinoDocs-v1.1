@@ -31,6 +31,8 @@ Browse to `http://<host>:8890` and create the first admin account.
 
 For step-by-step instructions, see the [Installation Guide](docs/INSTALL.md).
 
+To learn how to use it, see the **[User Manual](docs/USER-MANUAL.md)**, also available as a [PDF](docs/RhinoDocs-User-Manual.pdf).
+
 ### Publishing through Cloudflare Zero Trust
 
 Add a public hostname to your existing tunnel, e.g. `docs.rhinopctec.com → http://rhinodocs:8080`
