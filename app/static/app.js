@@ -1,5 +1,20 @@
 /* RhinoDocs web client. Plain JS, no build step, CSP-safe (no inline handlers). */
 "use strict";
+/* ---------- language: text is written in English here, and static/lang/<code>.js holds the translation */
+const LANG = window.RD_LANG || null, LOCALE = LANG ? LANG.code : [];
+const T = (s, ...a) => ((LANG && LANG.text[s]) || s).replace(/\{(\d)\}/g, (m, i) => a[i] ?? m);
+const label = s => (LANG && (LANG.fields[s] || LANG.text[s])) || s; // asset types, fields and their options
+const SERVER = LANG ? Object.entries(LANG.server).map(([k, v]) => [new RegExp("^" + k.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\d#\}/g, "([\\d-]+)").replace(/\{\d\}/g, "([^]*?)") + "$"), v]) : [];
+const lowLabels = LANG ? Object.fromEntries(Object.entries({ ...LANG.text, ...LANG.fields }).map(([k, v]) => [k.toLowerCase(), /^.[a-zá-ú]/.test(v) ? v[0].toLowerCase() + v.slice(1) : v])) : {};
+function TS(s) { // messages from the server, which can contain names and numbers
+  if (!LANG || !s) return s ?? "";
+  if (LANG.server[s] || LANG.text[s]) return LANG.server[s] || LANG.text[s];
+  for (const [re, v] of SERVER) { const m = re.exec(s); if (m) return v.replace(/\{(\d)(L?)\}/g, (x, i, low) => low ? m[+i + 1].split(", ").map(w => lowLabels[w.toLowerCase()] || w).join(", ") : m[+i + 1]); }
+  return s;
+}
+const localType = t => LANG && t.builtin !== false ? { ...t, name: label(t.name), fields: t.fields.map(f => ({ ...f, label: label(f.label) })) } : t;
+const subText = s => { const p = String(s || "").split(" · "); p[0] = label(p[0]); if (p[1] === "Global KB") p[1] = T("Knowledge Base"); return p.join(" · "); };
+
 const S = { me: null, types: [], orgs: [], brand: "RhinoDocs", version: "" };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -8,14 +23,14 @@ const canEdit = () => S.me && ["admin", "editor"].includes(S.me.role);
 const isClient = () => S.me && S.me.role === "client";
 const isAdmin = () => S.me && S.me.role === "admin";
 const typeBy = slug => S.types.find(t => t.slug === slug);
-const fmt = d => d ? new Date(d.endsWith("Z") ? d : d + "Z").toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
-const fmtD = d => d ? new Date(d.endsWith("Z") ? d : d + "Z").toLocaleDateString([], { dateStyle: "medium" }) : "";
+const fmt = d => d ? new Date(d.endsWith("Z") ? d : d + "Z").toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" }) : "";
+const fmtD = d => d ? new Date(d.endsWith("Z") ? d : d + "Z").toLocaleDateString(LOCALE, { dateStyle: "medium" }) : "";
 const ago = d => {
   if (!d) return ""; const s = (Date.now() - new Date(d.endsWith("Z") ? d : d + "Z")) / 1000;
-  if (s < 60) return "just now"; if (s < 3600) return Math.floor(s / 60) + "m ago"; if (s < 86400) return Math.floor(s / 3600) + "h ago";
-  if (s < 86400 * 30) return Math.floor(s / 86400) + "d ago"; return fmtD(d);
+  if (s < 60) return T("just now"); if (s < 3600) return T("{0}m ago", Math.floor(s / 60)); if (s < 86400) return T("{0}h ago", Math.floor(s / 3600));
+  if (s < 86400 * 30) return T("{0}d ago", Math.floor(s / 86400)); return fmtD(d);
 };
-const singular = n => n.replace(/ies$/, "y").replace(/s$/, "").replace(/ & Licensing$/, "").replace(/^Internet \/ WAN$/, "WAN Circuit");
+const singular = n => LANG ? LANG.singular(n) : n.replace(/ies$/, "y").replace(/s$/, "").replace(/ & Licensing$/, "").replace(/^Internet \/ WAN$/, "WAN Circuit");
 
 /* ---------- icons (Lucide, self-hosted sprite) */
 const ICONS = new Set(["layout-dashboard", "building-2", "book-open", "key-round", "server", "user", "map-pin", "network", "globe", "radio-tower", "lock", "package", "hard-drive", "handshake", "settings", "search", "plus", "pencil", "trash-2", "printer", "download", "copy", "eye", "eye-off", "refresh-cw", "link-2", "unlink", "x", "check", "triangle-alert", "clock", "file-text", "folder", "history", "log-out", "sun", "moon", "users", "puzzle", "plug", "key-square", "scroll-text", "archive", "chevron-right", "dices", "external-link", "box", "monitor", "laptop", "cctv", "wifi", "router", "smartphone", "cloud", "cpu", "factory", "mail", "shield", "database", "wrench", "tag", "phone", "circle-check", "circle-alert", "info", "arrow-up-right", "shield-check", "calendar-clock", "file-plus", "list-checks"]);
@@ -30,8 +45,8 @@ applyTheme(getTheme());
 
 /* ---------- small renderers */
 const scoreCol = s => s >= 80 ? "var(--ok)" : s >= 50 ? "var(--warn)" : "var(--bad)";
-const score = s => `<span class="score" title="Documentation health ${s}/100"><span class="ring" style="--v:${s};--c:${scoreCol(s)}"></span>${s}</span>`;
-const daysBadge = d => d < 0 ? `<span class="badge bad">Expired ${-d}d ago</span>` : `<span class="badge ${d <= 30 ? "warn" : "ok"}">${d === 0 ? "Today" : "In " + d + "d"}</span>`;
+const score = s => `<span class="score" title="${T("Documentation health")} ${s}/100"><span class="ring" style="--v:${s};--c:${scoreCol(s)}"></span>${s}</span>`;
+const daysBadge = d => d < 0 ? `<span class="badge bad">${T("Expired {0}d ago", -d)}</span>` : `<span class="badge ${d <= 30 ? "warn" : "ok"}">${d === 0 ? T("Today") : T("In {0}d", d)}</span>`;
 const empty = (msg, icon = "info") => `<div class="empty">${ic(icon)}${msg}</div>`;
 const card = (title, body, { actions = "", meta = "", flush = false } = {}) =>
   `<div class="card">${title ? `<div class="card-h"><h2>${title}</h2><div class="row">${meta ? `<span class="meta">${meta}</span>` : ""}${actions}</div></div>` : ""}<div class="card-b ${flush ? "flush" : ""}">${body}</div></div>`;
@@ -40,17 +55,17 @@ const pageHead = ({ trail, title, icon, sub, actions = "", extra = "" }) =>
   `<div class="page-head"><div>${trail ? crumbs(trail) : ""}<h1>${icon ? `<span class="title-ic">${ic(icon)}</span>` : ""}${title}${extra}</h1>${sub ? `<div class="sub">${sub}</div>` : ""}</div><div class="row">${actions}</div></div>`;
 const btn = (label, act, attrs = "", cls = "", icon = "") => `<a class="btn ${cls}" data-act="${act}" ${attrs}>${icon ? ic(icon) : ""}${label}</a>`;
 const lbtn = (label, href, cls = "", icon = "", extra = "") => `<a class="btn ${cls}" href="${href}" ${extra}>${icon ? ic(icon) : ""}${label}</a>`;
-const copyBtn = v => `<a class="icon-link" data-act="copy" data-v="${esc(v)}" title="Copy">${ic("copy", "sm")}</a>`;
+const copyBtn = v => `<a class="icon-link" data-act="copy" data-v="${esc(v)}" title="${T("Copy")}">${ic("copy", "sm")}</a>`;
 const safeUrl = u => /^https?:\/\//i.test(u) ? u : "https://" + u;
 
 async function api(method, path, body) {
   const opt = { method, headers: { "X-RhinoDocs": "1" }, credentials: "same-origin" };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
   const r = await fetch(path, opt);
-  if (r.status === 401 && !path.startsWith("/api/auth/") && S.me) { S.me = null; boot(); throw new Error("Your session has expired. Sign in again."); }
+  if (r.status === 401 && !path.startsWith("/api/auth/") && S.me) { S.me = null; boot(); throw new Error(T("Your session has expired. Sign in again.")); }
   const ct = r.headers.get("content-type") || "";
   const data = ct.includes("json") ? await r.json() : await r.text();
-  if (!r.ok) throw new Error(data && data.detail ? (typeof data.detail === "string" ? data.detail : "Some fields are invalid.") : `Request failed (${r.status})`);
+  if (!r.ok) throw new Error(data && data.detail ? (typeof data.detail === "string" ? TS(data.detail) : T("Some fields are invalid.")) : T("Request failed ({0})", r.status));
   return data;
 }
 const GET = p => api("GET", p), POST = (p, b) => api("POST", p, b || {}), PUT = (p, b) => api("PUT", p, b), DEL = p => api("DELETE", p);
@@ -66,13 +81,13 @@ function modal(html, wide) {
   $("#modal-root").innerHTML = `<div class="modal-bg" data-act="bgclose"><div class="modal ${wide ? "wide" : ""}" role="dialog">${html}</div></div>`;
   const first = $("#modal-root .modal-b input:not([type=hidden]):not([readonly]),#modal-root .modal-b textarea,#modal-root .modal-b select"); if (first) first.focus();
 }
-const formModal = (title, form, body, { submit = "Save", wide = false } = {}) => modal(
-  `<form data-form="${form}"><div class="modal-h"><h2>${title}</h2><a class="btn ghost icon" data-act="close" title="Close">${ic("x")}</a></div>
-   <div class="modal-b">${body}</div><div class="modal-f"><a class="btn" data-act="close">Cancel</a><button class="btn primary">${submit}</button></div></form>`, wide);
+const formModal = (title, form, body, { submit = T("Save"), wide = false } = {}) => modal(
+  `<form data-form="${form}"><div class="modal-h"><h2>${title}</h2><a class="btn ghost icon" data-act="close" title="${T("Close")}">${ic("x")}</a></div>
+   <div class="modal-b">${body}</div><div class="modal-f"><a class="btn" data-act="close">${T("Cancel")}</a><button class="btn primary">${submit}</button></div></form>`, wide);
 const closeModal = () => { $("#modal-root").innerHTML = ""; };
 async function copy(text) {
-  try { await navigator.clipboard.writeText(text); toast("Copied to clipboard"); }
-  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); toast("Copied to clipboard"); }
+  try { await navigator.clipboard.writeText(text); toast(T("Copied to clipboard")); }
+  catch { const t = document.createElement("textarea"); t.value = text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); toast(T("Copied to clipboard")); }
 }
 function formData(form) {
   const o = {};
@@ -121,31 +136,38 @@ async function boot() {
   if (!isClient()) await refreshMeta(); renderShell(); route();
 }
 const SSO_ERRORS = {
-  failed: "Single sign-on didn't work. Try again, or ask an administrator to check the audit log.", off: "Single sign-on is turned off.",
-  denied: "Sign-in was cancelled or refused by your provider.", expired: "That sign-in took too long. Try again.",
-  no_account: "There's no active account for you here. Ask an administrator to add you.", unverified: "Your provider hasn't verified your email address.",
-  linked: "This account is already linked to someone else. Ask an administrator to unlink it.",
+  failed: T("Single sign-on didn't work. Try again, or ask an administrator to check the audit log."), off: T("Single sign-on is turned off."),
+  denied: T("Sign-in was cancelled or refused by your provider."), expired: T("That sign-in took too long. Try again."),
+  no_account: T("There's no active account for you here. Ask an administrator to add you."), unverified: T("Your provider hasn't verified your email address."),
+  linked: T("This account is already linked to someone else. Ask an administrator to unlink it."),
 };
-async function refreshMeta() { [S.types, S.orgs] = await Promise.all([GET("/api/types"), GET("/api/orgs")]); }
+async function refreshMeta() { [S.types, S.orgs] = await Promise.all([GET("/api/types"), GET("/api/orgs")]); S.types = S.types.map(localType); }
 
 function renderAuth(mode, err) {
   const setup = mode === "setup", code = mode === "code";
   $("#app").innerHTML = `<div class="auth"><div class="auth-brand">
-    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>by RhinoPCTec</span></div></div>
-    <div><h2>Every client environment, documented and searchable.</h2><p>Assets, credentials, networks, procedures and renewals in one place, so any technician can pick up any ticket.</p></div>
-    <div class="foot">${esc(S.brand)} ${esc(S.version)}</div></div>
+    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>${T("by RhinoPCTec")}</span></div></div>
+    <div><h2>${T("Every client environment, documented and searchable.")}</h2><p>${T("Assets, credentials, networks, procedures and renewals in one place, so any technician can pick up any ticket.")}</p></div>
+    <div class="foot">${esc(S.brand)} ${esc(S.version)} · ${langLink()}</div></div>
   <div class="auth-form"><form data-form="${mode}">
-    <h1>${setup ? "Create the administrator" : code ? "Enter your code" : "Sign in"}</h1><div class="sub">${code ? "Open your authenticator app to get the 6-digit code." : setup ? "This account will manage users and settings." : "Use your RhinoDocs account."}</div>
+    <h1>${setup ? T("Create the administrator") : code ? T("Enter your code") : T("Sign in")}</h1><div class="sub">${code ? T("Open your authenticator app to get the 6-digit code.") : setup ? T("This account will manage users and settings.") : T("Use your RhinoDocs account.")}</div>
     ${err ? `<div class="alert">${ic("circle-alert")}${esc(err)}</div>` : ""}
-    ${setup ? `<div class="f"><label>Full name</label><input name="name" required autocomplete="name"></div>` : ""}
-    ${code ? `<div class="f"><label>Code</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">Lost your phone? Enter a recovery code instead.</div></div>` : `
-    <div class="f"><label>Email</label><input name="email" type="email" required autocomplete="username"></div>
-    <div class="f"><label>Password</label><input name="password" type="password" ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} required>${setup ? `<div class="hint">At least 10 characters.</div>` : ""}</div>`}
-    <button class="btn primary block">${setup ? "Create account" : "Sign in"}</button>
-    ${mode === "login" && S.sso ? `<div class="or">or</div><a class="btn block" href="/api/auth/sso/login">${ic("shield-check")}Sign in with ${esc(S.sso)}</a>` : ""}
-    ${code ? `<p style="text-align:center"><a href="#" data-act="loginRestart">Use a different account</a></p>` : ""}</form></div></div>`;
+    ${setup ? `<div class="f"><label>${T("Full name")}</label><input name="name" required autocomplete="name"></div>` : ""}
+    ${code ? `<div class="f"><label>${T("Code")}</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">${T("Lost your phone? Enter a recovery code instead.")}</div></div>` : `
+    <div class="f"><label>${T("Email")}</label><input name="email" type="email" required autocomplete="username"></div>
+    <div class="f"><label>${T("Password")}</label><input name="password" type="password" ${setup ? 'minlength="10" autocomplete="new-password"' : 'autocomplete="current-password"'} required>${setup ? `<div class="hint">${T("At least 10 characters.")}</div>` : ""}</div>`}
+    <button class="btn primary block">${setup ? T("Create account") : T("Sign in")}</button>
+    ${mode === "login" && S.sso ? `<div class="or">${T("or")}</div><a class="btn block" href="/api/auth/sso/login">${ic("shield-check")}${T("Sign in with")} ${esc(S.sso)}</a>` : ""}
+    ${code ? `<p style="text-align:center"><a href="#" data-act="loginRestart">${T("Use a different account")}</a></p>` : ""}</form></div></div>`;
   const f = $(".auth-form input"); if (f) f.focus();
 }
+// The choice is kept in a cookie, because the server sends the page with the right translation
+const LANGS = { en: 'English', es: 'Español' };
+const langLink = () => Object.keys(LANGS).filter(k => k !== document.documentElement.lang).map(k => `<a href="#" data-act="setLang" data-lang="${k}" lang="${k}" style="color:inherit;text-decoration:underline">${LANGS[k]}</a>`).join(" ");
+const setLang = k => { document.cookie = 'rd-lang=' + k + '; path=/; max-age=31536000; samesite=lax'; location.reload(); };
+A.setLang = el => setLang(el.dataset.lang);
+F.myLang = (f, d) => setLang(d.language);
+const langSelect = v => `<select name="language">${Object.entries(LANGS).map(([k, l]) => `<option value="${k}" ${k === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 let pendingLogin = null; // email and password, held only while waiting for the code
 F.login = async (f, d) => {
   try {
@@ -166,9 +188,9 @@ A.logout = async () => { await POST("/api/auth/logout"); S.me = null; location.h
 /* ---------- shell */
 function renderShell() {
   $("#app").innerHTML = `<div class="layout"><aside class="side">
-    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>IT Documentation</span></div></div>
+    <div class="brand"><img src="/static/logo.png" alt=""><div>${esc(S.brand)}<span>${T("IT Documentation")}</span></div></div>
     <nav class="nav" id="nav"></nav><div class="side-foot"><span>${esc(S.brand)} ${esc(S.version)}</span><span>RhinoPCTec</span></div></aside>
-    <div class="main"><header class="top"><div class="search">${ic("search")}<input placeholder="Search hostnames, IPs, serials, documents…" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd><div class="results" hidden></div></div>
+    <div class="main"><header class="top"><div class="search">${ic("search")}<input placeholder="${T("Search hostnames, IPs, serials, documents…")}" autocomplete="off" spellcheck="false"><kbd>Ctrl K</kbd><div class="results" hidden></div></div>
     <div class="top-right" id="topright"></div></header><main class="content" id="content"></main></div></div>`;
   renderNav(); renderTopRight();
   if (isClient()) { $(".search").style.visibility = "hidden"; return; }
@@ -181,29 +203,30 @@ function renderShell() {
   });
   document.addEventListener("click", e => { if (!e.target.closest(".search")) hideResults(); });
 }
+const roleName = r => T(r[0].toUpperCase() + r.slice(1));
 function renderTopRight() {
   const initials = (S.me.name || S.me.email).split(/[\s@.]+/).filter(Boolean).slice(0, 2).map(x => x[0].toUpperCase()).join("");
-  $("#topright").innerHTML = `<a class="btn ghost icon" data-act="theme" title="Switch to ${getTheme() === "dark" ? "light" : "dark"} theme">${ic(getTheme() === "dark" ? "sun" : "moon")}</a>
-    <a class="btn ghost" href="#/profile" title="${esc(S.me.email)} (${esc(S.me.role)})"><span class="avatar">${esc(initials)}</span>${esc(S.me.name || S.me.email)}</a>
-    <a class="btn ghost icon" data-act="logout" title="Sign out">${ic("log-out")}</a>`;
+  $("#topright").innerHTML = `<a class="btn ghost icon" data-act="theme" title="${getTheme() === "dark" ? T("Switch to light theme") : T("Switch to dark theme")}">${ic(getTheme() === "dark" ? "sun" : "moon")}</a>
+    <a class="btn ghost" href="#/profile" title="${esc(S.me.email)} (${esc(roleName(S.me.role))})"><span class="avatar">${esc(initials)}</span>${esc(S.me.name || S.me.email)}</a>
+    <a class="btn ghost icon" data-act="logout" title="${T("Sign out")}">${ic("log-out")}</a>`;
 }
 function renderNav() {
   const h = location.hash || "#/";
   const on = href => h === href || (href !== "#/" && h.startsWith(href + "/"));
   const L = (href, icon, label, count) => `<a href="${href}" class="${on(href) ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${count !== undefined ? `<span class="count">${count}</span>` : ""}</a>`;
-  if (isClient()) { $("#nav").innerHTML = `<a href="#/" class="${h === "#/profile" ? "" : "on"}">${ic("building-2")}<span>Documentation</span></a>` + L("#/profile", "user", "Account"); return; }
-  $("#nav").innerHTML = L("#/", "layout-dashboard", "Dashboard") + L("#/orgs", "building-2", "Organizations", S.orgs.length) + L("#/kb", "book-open", "Knowledge Base") + L("#/vault", "key-round", "Passwords") + L("#/checklists", "list-checks", "On & offboarding") +
-    `<div class="sec">Asset types</div>` + S.types.map(t => L("#/all/" + t.slug, t.icon, t.name)).join("") +
-    (isAdmin() ? `<div class="sec">Settings</div>` + L("#/admin", "settings", "Administration") : "") +
-    (S.orgs.length ? `<div class="sec">Organizations</div>` + S.orgs.slice(0, 30).map(o => `<a href="#/org/${o.id}" class="${on("#/org/" + o.id) ? "on" : ""}"><span class="org-dot" style="background:${scoreCol(o.health)}"></span><span>${esc(o.name)}</span></a>`).join("") : "");
+  if (isClient()) { $("#nav").innerHTML = `<a href="#/" class="${h === "#/profile" ? "" : "on"}">${ic("building-2")}<span>${T("Documentation")}</span></a>` + L("#/profile", "user", T("Account")); return; }
+  $("#nav").innerHTML = L("#/", "layout-dashboard", T("Dashboard")) + L("#/orgs", "building-2", T("Organizations"), S.orgs.length) + L("#/kb", "book-open", T("Knowledge Base")) + L("#/vault", "key-round", T("Passwords")) + L("#/checklists", "list-checks", T("On & offboarding")) +
+    `<div class="sec">${T("Asset types")}</div>` + S.types.map(t => L("#/all/" + t.slug, t.icon, t.name)).join("") +
+    (isAdmin() ? `<div class="sec">${T("Settings")}</div>` + L("#/admin", "settings", T("Administration")) : "") +
+    (S.orgs.length ? `<div class="sec">${T("Organizations")}</div>` + S.orgs.slice(0, 30).map(o => `<a href="#/org/${o.id}" class="${on("#/org/" + o.id) ? "on" : ""}"><span class="org-dot" style="background:${scoreCol(o.health)}"></span><span>${esc(o.name)}</span></a>`).join("") : "");
 }
 const hideResults = () => { const r = $(".results"); if (r) r.hidden = true; };
 const hrefFor = (kind, id) => ({ record: "#/record/", password: "#/password/", document: "#/doc/", org: "#/org/" }[kind] + id);
 async function quickSearch(q) {
   const box = $(".results"); if (q.trim().length < 2) { box.hidden = true; return; }
   const res = await GET("/api/search?q=" + encodeURIComponent(q));
-  box.innerHTML = res.length ? res.slice(0, 12).map(r => `<a href="${hrefFor(r.kind, r.id)}">${ic(r.icon)}<div>${esc(r.label)}${r.archived ? ' <span class="badge">Archived</span>' : ""}<small>${esc(r.sub)}</small></div></a>`).join("") +
-    `<a class="foot" href="#/search/${encodeURIComponent(q)}">${res.length === 1 ? "Open result page" : "View all " + res.length + " results"}</a>` : empty(`No matches for “${esc(q)}”`, "search");
+  box.innerHTML = res.length ? res.slice(0, 12).map(r => `<a href="${hrefFor(r.kind, r.id)}">${ic(r.icon)}<div>${esc(r.label)}${r.archived ? ` <span class="badge">${T("Archived")}</span>` : ""}<small>${esc(subText(r.sub))}</small></div></a>`).join("") +
+    `<a class="foot" href="#/search/${encodeURIComponent(q)}">${res.length === 1 ? T("Open result page") : T("View all {0} results", res.length)}</a>` : empty(`${T("No matches for “")}${esc(q)}”`, "search");
   box.hidden = false;
 }
 
@@ -227,66 +250,66 @@ async function route() {
 
 /* ---------- dashboard */
 const VERBS = { create: "created", update: "updated", delete: "deleted", reveal: "viewed password", reviewed: "reviewed" };
-const activity = list => list.length ? `<table>${list.map(a => `<tr><td class="nowrap muted small" style="width:110px" title="${esc(fmt(a.ts))}">${ago(a.ts)}</td><td class="strong" style="width:220px">${esc(a.user)}</td><td>${esc(VERBS[a.action] || a.action)} ${a.action === "reveal" ? "" : esc(a.kind)} <b>${esc(a.detail)}</b></td><td class="muted">${esc(a.org_name || "")}</td></tr>`).join("")}</table>` : empty("No activity yet.");
+const activity = list => list.length ? `<table>${list.map(a => `<tr><td class="nowrap muted small" style="width:110px" title="${esc(fmt(a.ts))}">${ago(a.ts)}</td><td class="strong" style="width:220px">${esc(a.user)}</td><td>${esc(T(VERBS[a.action] || a.action))} ${a.action === "reveal" ? "" : esc(T(a.kind))} <b>${esc(a.detail)}</b></td><td class="muted">${esc(a.org_name || "")}</td></tr>`).join("")}</table>` : empty(T("No activity yet."));
 function expTable(list, showOrg) {
-  return list.length ? `<table>${list.map(e => `<tr class="click" data-href="#/record/${e.record_id}"><td><span class="cell-ic">${ic(e.icon)}<span><b>${esc(e.name)}</b><div class="small muted">${esc(e.field)}</div></span></span></td>${showOrg ? `<td>${esc(e.org_name)}</td>` : ""}<td class="nowrap">${esc(e.date)}</td><td class="num">${daysBadge(e.days_left)}</td></tr>`).join("")}</table>` : empty("Nothing expires in the next 60 days.", "calendar-clock");
+  return list.length ? `<table>${list.map(e => `<tr class="click" data-href="#/record/${e.record_id}"><td><span class="cell-ic">${ic(e.icon)}<span><b>${esc(e.name)}</b><div class="small muted">${esc(label(e.field))}</div></span></span></td>${showOrg ? `<td>${esc(e.org_name)}</td>` : ""}<td class="nowrap">${esc(e.date)}</td><td class="num">${daysBadge(e.days_left)}</td></tr>`).join("")}</table>` : empty(T("Nothing expires in the next 60 days."), "calendar-clock");
 }
 async function pageDashboard() {
   const d = await GET("/api/dashboard"), t = d.totals, expired = d.expirations.filter(e => e.days_left < 0).length;
   const stat = (n, l, href, icon) => `<a class="stat" href="${href}"><div class="l">${ic(icon, "sm")}${l}</div><div class="n">${n}</div></a>`;
-  return pageHead({ title: "Dashboard", sub: `Signed in as ${esc(S.me.name || S.me.email)}`, actions: canEdit() ? btn("New organization", "newOrg", "", "primary", "plus") : "" }) +
-    `<div class="stats">${stat(t.organizations, "Organizations", "#/orgs", "building-2")}${stat(t.records, "Assets", "#/all/configuration", "server")}${stat(t.passwords, "Passwords", "#/vault", "key-round")}${stat(t.documents, "Documents", "#/kb", "file-text")}
-    ${stat(`${d.expirations.length}${expired ? ` <small>${expired} expired</small>` : ""}`, "Renewals due (60d)", "#/", "calendar-clock")}${stat(d.rotation_due.length, "Rotations overdue", "#/vault", "refresh-cw")}</div>
-    ${d.checklists.length ? `<div style="margin-bottom:16px">${card("Client onboarding and offboarding", checklistTable(d.checklists), { flush: true })}</div>` : ""}
+  return pageHead({ title: T("Dashboard"), sub: `${T("Signed in as")} ${esc(S.me.name || S.me.email)}`, actions: canEdit() ? btn(T("New organization"), "newOrg", "", "primary", "plus") : "" }) +
+    `<div class="stats">${stat(t.organizations, T("Organizations"), "#/orgs", "building-2")}${stat(t.records, T("Assets"), "#/all/configuration", "server")}${stat(t.passwords, T("Passwords"), "#/vault", "key-round")}${stat(t.documents, T("Documents"), "#/kb", "file-text")}
+    ${stat(`${d.expirations.length}${expired ? ` <small>${expired} ${T("expired")}</small>` : ""}`, T("Renewals due (60d)"), "#/", "calendar-clock")}${stat(d.rotation_due.length, T("Rotations overdue"), "#/vault", "refresh-cw")}</div>
+    ${d.checklists.length ? `<div style="margin-bottom:16px">${card(T("Client onboarding and offboarding"), checklistTable(d.checklists), { flush: true })}</div>` : ""}
     <div class="grid g2">
-      ${card("Documentation health", d.health.length ? `<table><tr><th>Organization</th><th>Score</th><th style="width:40%"></th></tr>${d.health.map(h => `<tr class="click" data-href="#/org/${h.org_id}"><td class="strong">${esc(h.name)}</td><td>${score(h.score)}</td><td><div class="bar"><i style="width:${h.score}%;background:${scoreCol(h.score)}"></i></div></td></tr>`).join("")}</table>` : empty("Add an organization to start tracking documentation health.", "building-2"), { flush: true, meta: "Lowest first" })}
-      ${card("Upcoming renewals", expTable(d.expirations, true), { flush: true, meta: "Next 60 days" })}
-      ${card("Password rotation", d.rotation_due.length ? `<table>${d.rotation_due.map(p => `<tr class="click" data-href="#/password/${p.id}"><td><span class="cell-ic">${ic("key-round")}<b>${esc(p.name)}</b></span></td><td>${esc(p.org_name)}</td><td class="num"><span class="badge bad">Due ${esc(p.rotation_due)}</span></td></tr>`).join("")}</table>` : empty("No passwords are overdue for rotation.", "shield-check"), { flush: true })}
-      ${card("Documents due for review", d.stale_docs.length ? `<table>${d.stale_docs.map(x => `<tr class="click" data-href="#/doc/${x.id}"><td><span class="cell-ic">${ic("file-text")}<b>${esc(x.title)}</b></span></td><td>${esc(x.org_name)}</td><td class="num muted small">Updated ${fmtD(x.updated)}</td></tr>`).join("")}</table>` : empty("All documents are within their review window.", "list-checks"), { flush: true })}
-    </div><div style="margin-top:16px">${card("Recent activity", activity(d.recent), { flush: true })}</div>`;
+      ${card(T("Documentation health"), d.health.length ? `<table><tr><th>${T("Organization")}</th><th>${T("Score")}</th><th style="width:40%"></th></tr>${d.health.map(h => `<tr class="click" data-href="#/org/${h.org_id}"><td class="strong">${esc(h.name)}</td><td>${score(h.score)}</td><td><div class="bar"><i style="width:${h.score}%;background:${scoreCol(h.score)}"></i></div></td></tr>`).join("")}</table>` : empty(T("Add an organization to start tracking documentation health."), "building-2"), { flush: true, meta: T("Lowest first") })}
+      ${card(T("Upcoming renewals"), expTable(d.expirations, true), { flush: true, meta: T("Next 60 days") })}
+      ${card(T("Password rotation"), d.rotation_due.length ? `<table>${d.rotation_due.map(p => `<tr class="click" data-href="#/password/${p.id}"><td><span class="cell-ic">${ic("key-round")}<b>${esc(p.name)}</b></span></td><td>${esc(p.org_name)}</td><td class="num"><span class="badge bad">${T("Due")} ${esc(p.rotation_due)}</span></td></tr>`).join("")}</table>` : empty(T("No passwords are overdue for rotation."), "shield-check"), { flush: true })}
+      ${card(T("Documents due for review"), d.stale_docs.length ? `<table>${d.stale_docs.map(x => `<tr class="click" data-href="#/doc/${x.id}"><td><span class="cell-ic">${ic("file-text")}<b>${esc(x.title)}</b></span></td><td>${esc(x.org_name)}</td><td class="num muted small">${T("Updated")} ${fmtD(x.updated)}</td></tr>`).join("")}</table>` : empty(T("All documents are within their review window."), "list-checks"), { flush: true })}
+    </div><div style="margin-top:16px">${card(T("Recent activity"), activity(d.recent), { flush: true })}</div>`;
 }
 
 /* ---------- organizations */
 async function pageOrgs() {
   S.orgs = await GET("/api/orgs"); renderNav();
-  return pageHead({ title: "Organizations", sub: `${S.orgs.length} total`, actions: canEdit() ? btn("New organization", "newOrg", "", "primary", "plus") : "" }) +
-    `<div class="toolbar"><input placeholder="Filter organizations" data-init="filter"></div>` +
-    card("", S.orgs.length ? `<table class="filterable"><tr><th>Name</th><th>Type</th><th>Status</th><th class="num">Assets</th><th>Health</th><th>Updated</th></tr>
-    ${S.orgs.map(o => `<tr class="click" data-href="#/org/${o.id}"><td><b>${esc(o.name)}</b> <span class="muted small">${esc(o.short_name)}</span></td><td>${esc(o.org_type)}</td><td><span class="badge ${o.status === "Active" ? "ok" : ""}">${esc(o.status)}</span></td><td class="num">${o.record_count}</td><td>${score(o.health)}</td><td class="muted small">${fmtD(o.updated)}</td></tr>`).join("")}</table>`
-      : empty("No organizations yet. Create one for your own company (type Internal) and one per client.", "building-2"), { flush: true });
+  return pageHead({ title: T("Organizations"), sub: `${S.orgs.length} ${T("total")}`, actions: canEdit() ? btn(T("New organization"), "newOrg", "", "primary", "plus") : "" }) +
+    `<div class="toolbar"><input placeholder="${T("Filter organizations")}" data-init="filter"></div>` +
+    card("", S.orgs.length ? `<table class="filterable"><tr><th>${T("Name")}</th><th>${T("Type")}</th><th>${T("Status")}</th><th class="num">${T("Assets")}</th><th>${T("Health")}</th><th>${T("Updated")}</th></tr>
+    ${S.orgs.map(o => `<tr class="click" data-href="#/org/${o.id}"><td><b>${esc(o.name)}</b> <span class="muted small">${esc(o.short_name)}</span></td><td>${esc(T(o.org_type))}</td><td><span class="badge ${o.status === 'Active' ? "ok" : ""}">${esc(T(o.status))}</span></td><td class="num">${o.record_count}</td><td>${score(o.health)}</td><td class="muted small">${fmtD(o.updated)}</td></tr>`).join("")}</table>`
+      : empty(T("No organizations yet. Create one for your own company (type Internal) and one per client."), "building-2"), { flush: true });
 }
 function orgForm(o = {}) {
-  const sel = (n, opts, v) => `<select name="${n}">${opts.map(x => `<option ${x === v ? "selected" : ""}>${x}</option>`).join("")}</select>`;
-  formModal(o.id ? "Edit organization" : "New organization", "saveOrg", `<input type="hidden" name="id" value="${o.id || ""}">
-  <div class="formgrid"><div class="f"><label>Name</label><input name="name" required value="${esc(o.name)}"></div>
-  <div class="f"><label>Short name</label><input name="short_name" value="${esc(o.short_name)}" placeholder="e.g. ACME"></div>
-  <div class="f"><label>Type</label>${sel("org_type", ["Client", "Internal", "Prospect", "Vendor", "Partner"], o.org_type || "Client")}</div>
-  <div class="f"><label>Status</label>${sel("status", ["Active", "Onboarding", "Inactive", "Offboarded"], o.status || "Active")}</div>
-  <div class="f wide"><label>Description</label><textarea name="description">${esc(o.description)}</textarea></div>
-  <div class="f wide"><label>Quick notes</label><textarea name="quick_notes" placeholder="After-hours number, alarm codes, VIP users, known quirks">${esc(o.quick_notes)}</textarea><div class="hint">Shown at the top of the organization. Markdown supported.</div></div></div>`, { submit: o.id ? "Save changes" : "Create organization" });
+  const sel = (n, opts, v) => `<select name="${n}">${opts.map(x => `<option value="${x}" ${x === v ? "selected" : ""}>${T(x)}</option>`).join("")}</select>`;
+  formModal(o.id ? T("Edit organization") : T("New organization"), "saveOrg", `<input type="hidden" name="id" value="${o.id || ""}">
+  <div class="formgrid"><div class="f"><label>${T("Name")}</label><input name="name" required value="${esc(o.name)}"></div>
+  <div class="f"><label>${T("Short name")}</label><input name="short_name" value="${esc(o.short_name)}" placeholder="${T("e.g. ACME")}"></div>
+  <div class="f"><label>${T("Type")}</label>${sel("org_type", ['Client', 'Internal', 'Prospect', 'Vendor', 'Partner'], o.org_type || 'Client')}</div>
+  <div class="f"><label>${T("Status")}</label>${sel("status", ['Active', 'Onboarding', 'Inactive', 'Offboarded'], o.status || 'Active')}</div>
+  <div class="f wide"><label>${T("Description")}</label><textarea name="description">${esc(o.description)}</textarea></div>
+  <div class="f wide"><label>${T("Quick notes")}</label><textarea name="quick_notes" placeholder="${T("After-hours number, alarm codes, VIP users, known quirks")}">${esc(o.quick_notes)}</textarea><div class="hint">${T("Shown at the top of the organization. Markdown supported.")}</div></div></div>`, { submit: o.id ? T("Save changes") : T("Create organization") });
 }
 A.newOrg = () => orgForm();
 A.editOrg = async el => orgForm(await GET("/api/orgs/" + el.dataset.id));
 F.saveOrg = async (f, d) => {
   const id = d.id; delete d.id;
   const o = id ? await PUT("/api/orgs/" + id, d) : await POST("/api/orgs", d);
-  closeModal(); await refreshMeta(); renderNav(); toast(id ? "Organization updated" : "Organization created");
+  closeModal(); await refreshMeta(); renderNav(); toast(id ? T("Organization updated") : T("Organization created"));
   if (location.hash === "#/org/" + o.id) route(); else location.hash = "#/org/" + o.id;
 };
 A.delOrg = async el => {
-  const name = prompt(`Deleting "${el.dataset.name}" removes all of its assets, passwords and documents. This cannot be undone.\n\nType the organization name to confirm:`);
-  if (name === null) return; if (name !== el.dataset.name) return toast("Name didn't match. Nothing was deleted.", true);
-  await DEL("/api/orgs/" + el.dataset.id); await refreshMeta(); toast("Organization deleted"); location.hash = "#/orgs";
+  const name = prompt(T("Deleting “{0}” removes all of its assets, passwords and documents. This cannot be undone.\n\nType the organization name to confirm:", el.dataset.name));
+  if (name === null) return; if (name !== el.dataset.name) return toast(T("Name didn't match. Nothing was deleted."), true);
+  await DEL("/api/orgs/" + el.dataset.id); await refreshMeta(); toast(T("Organization deleted")); location.hash = "#/orgs";
 };
 
 async function pageOrg(id, tab) {
   const o = await GET("/api/orgs/" + id);
-  const tabs = [["overview", "Overview", "", "layout-dashboard"], ["checklists", "On & offboarding", o.counts.checklists || "", "list-checks"]].concat(S.types.map(t => [t.slug, t.name, o.counts[t.slug] || 0, t.icon]))
-    .concat([["passwords", "Passwords", o.counts.passwords, "key-round"], ["documents", "Documents", o.counts.documents, "file-text"], ["files", "Files", o.counts.files, "folder"], ["diagram", "Network diagram", "", "router"]]);
+  const tabs = [["overview", T("Overview"), "", "layout-dashboard"], ["checklists", T("On & offboarding"), o.counts.checklists || "", "list-checks"]].concat(S.types.map(t => [t.slug, t.name, o.counts[t.slug] || 0, t.icon]))
+    .concat([["passwords", T("Passwords"), o.counts.passwords, "key-round"], ["documents", T("Documents"), o.counts.documents, "file-text"], ["files", T("Files"), o.counts.files, "folder"], ["diagram", T("Network diagram"), "", "router"]]);
   const head = pageHead({
-    trail: [["Organizations", "#/orgs"], [o.org_type]], title: esc(o.name), icon: "building-2", extra: `<span style="font-size:13.5px;font-weight:500;margin-left:4px">${score(o.health.score)}</span>`,
-    actions: (canEdit() ? btn("Edit", "editOrg", `data-id="${id}"`, "", "pencil") : "") + lbtn("Preview portal", `#/portal/${id}`, "", "eye") + lbtn("Export handbook", `/api/orgs/${id}/export.md`, "", "download", "download") +
-      (isAdmin() ? btn("Delete", "delOrg", `data-id="${id}" data-name="${esc(o.name)}"`, "danger", "trash-2") : "")
+    trail: [[T("Organizations"), "#/orgs"], [T(o.org_type)]], title: esc(o.name), icon: "building-2", extra: `<span style="font-size:13.5px;font-weight:500;margin-left:4px">${score(o.health.score)}</span>`,
+    actions: (canEdit() ? btn(T("Edit"), "editOrg", `data-id="${id}"`, "", "pencil") : "") + lbtn(T("Preview portal"), `#/portal/${id}`, "", "eye") + lbtn(T("Export handbook"), `/api/orgs/${id}/export.md`, "", "download", "download") +
+      (isAdmin() ? btn(T("Delete"), "delOrg", `data-id="${id}" data-name="${esc(o.name)}"`, "danger", "trash-2") : "")
   }) + `<div class="tabs">${tabs.map(([k, l, n, i]) => `<a href="#/org/${id}/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${esc(l)}${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`).join("")}</div>`;
   if (tab === "overview") return head + orgOverview(o);
   if (tab === "passwords") return head + await passwordsTable(id);
@@ -300,15 +323,15 @@ function orgOverview(o) {
   const h = o.health, p = h.parts;
   const meter = (l, v) => `<div class="meter"><span>${l}</span><div class="bar"><i style="width:${v}%;background:${scoreCol(v)}"></i></div><span class="v">${v}%</span></div>`;
   const findHref = f => ["record", "password", "document"].includes(f.kind) ? hrefFor(f.kind, f.id) : f.kind === "type" ? `#/org/${o.id}/${f.id}` : f.kind === "documents" ? `#/org/${o.id}/documents` : "";
-  const sevLabel = { high: "High", medium: "Medium", low: "Low" };
+  const sevLabel = { high: T("High"), medium: T("Medium"), low: T("Low") };
   return `${o.quick_notes ? `<div class="callout">${ic("info")}<div class="md-body">${md(o.quick_notes)}</div></div>` : ""}
   ${o.description ? `<p class="muted" style="margin:-4px 0 16px">${esc(o.description)}</p>` : ""}
   <div class="stats">${S.types.map(t => `<a class="stat" href="#/org/${o.id}/${t.slug}"><div class="l">${ic(t.icon, "sm")}${esc(t.name)}</div><div class="n">${o.counts[t.slug] || 0}</div></a>`).join("")}
-   <a class="stat" href="#/org/${o.id}/passwords"><div class="l">${ic("key-round", "sm")}Passwords</div><div class="n">${o.counts.passwords}</div></a><a class="stat" href="#/org/${o.id}/documents"><div class="l">${ic("file-text", "sm")}Documents</div><div class="n">${o.counts.documents}</div></a></div>
+   <a class="stat" href="#/org/${o.id}/passwords"><div class="l">${ic("key-round", "sm")}${T("Passwords")}</div><div class="n">${o.counts.passwords}</div></a><a class="stat" href="#/org/${o.id}/documents"><div class="l">${ic("file-text", "sm")}${T("Documents")}</div><div class="n">${o.counts.documents}</div></a></div>
   <div class="grid g2">
-   ${card("Documentation health", `<div class="card-b" style="padding:12px 16px">${meter("Required fields", p.completeness)}${meter("Core areas covered", p.coverage)}${meter("Documents reviewed", p.documents)}${meter("Passwords rotated", p.passwords)}${meter("Nothing expired", p.expirations)}</div>
-     ${h.findings.length ? `<table><tr><th style="width:90px">Priority</th><th>Action item</th></tr>${h.findings.slice(0, 15).map(f => { const href = findHref(f); return `<tr ${href ? `class="click" data-href="${href}"` : ""}><td><span class="badge ${f.severity}">${sevLabel[f.severity]}</span></td><td>${esc(f.text)}</td></tr>`; }).join("")}</table>` : empty("No open action items.", "circle-check")}`, { flush: true, meta: `${h.score} / 100` })}
-   <div>${o.tickets.length ? card("Open tickets", `<table>${o.tickets.slice(0, 25).map(t => `<tr><td class="muted small nowrap">${esc(t.number)}</td><td>${/^https?:\/\//i.test(t.url) ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.title)}</a>` : esc(t.title)}</td><td class="num nowrap"><span class="badge">${esc(t.state)}</span></td></tr>`).join("")}</table>`, { flush: true, meta: `${o.tickets.length} open` }) + '<div style="height:16px"></div>' : ""}${card("Renewals", expTable(o.expirations), { flush: true, meta: "Expired or due within 60 days" })}</div></div>`;
+   ${card(T("Documentation health"), `<div class="card-b" style="padding:12px 16px">${meter(T("Required fields"), p.completeness)}${meter(T("Core areas covered"), p.coverage)}${meter(T("Documents reviewed"), p.documents)}${meter(T("Passwords rotated"), p.passwords)}${meter(T("Nothing expired"), p.expirations)}</div>
+     ${h.findings.length ? `<table><tr><th style="width:90px">${T("Priority")}</th><th>${T("Action item")}</th></tr>${h.findings.slice(0, 15).map(f => { const href = findHref(f); return `<tr ${href ? `class="click" data-href="${href}"` : ""}><td><span class="badge ${f.severity}">${sevLabel[f.severity]}</span></td><td>${esc(TS(f.text))}</td></tr>`; }).join("")}</table>` : empty(T("No open action items."), "circle-check")}`, { flush: true, meta: `${h.score} / 100` })}
+   <div>${o.tickets.length ? card(T("Open tickets"), `<table>${o.tickets.slice(0, 25).map(t => `<tr><td class="muted small nowrap">${esc(t.number)}</td><td>${/^https?:\/\//i.test(t.url) ? `<a href="${esc(t.url)}" target="_blank" rel="noopener noreferrer">${esc(t.title)}</a>` : esc(t.title)}</td><td class="num nowrap"><span class="badge">${esc(t.state)}</span></td></tr>`).join("")}</table>`, { flush: true, meta: `${o.tickets.length} ${T("open")}` }) + '<div style="height:16px"></div>' : ""}${card(T("Renewals"), expTable(o.expirations), { flush: true, meta: T("Expired or due within 60 days") })}</div></div>`;
 }
 
 /* ---------- records */
@@ -328,18 +351,18 @@ function cell(f, v, refs) {
   if (f.type === "date" && f.expiry) { const d = Math.round((new Date(v) - new Date(new Date().toDateString())) / 864e5); return `<span class="nowrap">${esc(v)}</span> ${d <= 60 ? daysBadge(d) : ""}`; }
   if (f.type === "textarea") return `<div class="pre">${esc(v)}</div>`;
   if (f.type === "ip" || MONO_KEYS.test(f.key)) return `<span class="mono">${esc(v)}</span> ${copyBtn(v)}`;
-  return esc(v);
+  return esc(f.type === "select" ? label(v) : v);
 }
 async function recordsTable(slug, orgId, global) {
-  const t = typeBy(slug); if (!t) return empty("This asset type doesn't exist.");
+  const t = typeBy(slug); if (!t) return empty(T("This asset type doesn't exist."));
   const showArch = sessionStorage.getItem("arch") === "1";
   const [rows, refs] = await Promise.all([GET(`/api/records?type=${slug}${orgId ? "&org_id=" + orgId : ""}${showArch ? "&archived=true" : ""}`), refNames(orgId, t)]);
   const cols = t.fields.filter(f => f.list).slice(0, 7);
-  return `<div class="toolbar"><input placeholder="Filter ${esc(t.name.toLowerCase())}" data-init="filter">
-   <div class="row">${btn(showArch ? "Show active" : "Show archived", "toggleArch", "", "ghost sm", "archive")}${canEdit() && orgId ? btn("Add " + singular(t.name).toLowerCase(), "newRecord", `data-type="${slug}" data-org="${orgId}"`, "primary", "plus") : ""}</div></div>` +
-    card("", rows.length ? `<table class="filterable"><tr><th>Name</th>${global ? "<th>Organization</th>" : ""}${cols.map(f => `<th>${esc(f.label)}</th>`).join("")}<th>Updated</th></tr>
-  ${rows.map(r => `<tr class="click" data-href="#/record/${r.id}"><td><b>${esc(r.name)}</b>${r.source !== "manual" ? ` <span class="badge" title="Synced from ${esc(r.source)}">${esc(r.source)}</span>` : ""}</td>${global ? `<td>${esc(r.org_name)}</td>` : ""}${cols.map(f => `<td>${cell(f, r.data[f.key], refs)}</td>`).join("")}<td class="muted small nowrap" title="${esc(fmt(r.updated))}">${ago(r.updated)}</td></tr>`).join("")}</table>`
-      : empty(showArch ? `No archived ${esc(t.name.toLowerCase())}.` : `No ${esc(t.name.toLowerCase())} yet.`, t.icon), { flush: true });
+  return `<div class="toolbar"><input placeholder="${T("Filter {0}", esc(t.name.toLowerCase()))}" data-init="filter">
+   <div class="row">${btn(showArch ? T("Show active") : T("Show archived"), "toggleArch", "", "ghost sm", "archive")}${canEdit() && orgId ? btn(T("Add {0}", esc(singular(t.name).toLowerCase())), "newRecord", `data-type="${slug}" data-org="${orgId}"`, "primary", "plus") : ""}</div></div>` +
+    card("", rows.length ? `<table class="filterable"><tr><th>${T("Name")}</th>${global ? `<th>${T("Organization")}</th>` : ""}${cols.map(f => `<th>${esc(f.label)}</th>`).join("")}<th>${T("Updated")}</th></tr>
+  ${rows.map(r => `<tr class="click" data-href="#/record/${r.id}"><td><b>${esc(r.name)}</b>${r.source !== "manual" ? ` <span class="badge" title="${T("Synced from {0}", esc(r.source))}">${esc(r.source)}</span>` : ""}</td>${global ? `<td>${esc(r.org_name)}</td>` : ""}${cols.map(f => `<td>${cell(f, r.data[f.key], refs)}</td>`).join("")}<td class="muted small nowrap" title="${esc(fmt(r.updated))}">${ago(r.updated)}</td></tr>`).join("")}</table>`
+      : empty(showArch ? T("No archived {0}.", esc(t.name.toLowerCase())) : T("No {0} yet.", esc(t.name.toLowerCase())), t.icon), { flush: true });
 }
 A.toggleArch = () => { sessionStorage.setItem("arch", sessionStorage.getItem("arch") === "1" ? "0" : "1"); route(); };
 INIT.filter = el => el.addEventListener("input", () => {
@@ -347,16 +370,16 @@ INIT.filter = el => el.addEventListener("input", () => {
 });
 async function pageAll(slug) {
   const t = typeBy(slug);
-  return pageHead({ title: t ? esc(t.name) : "", icon: t && t.icon, sub: "All organizations" }) + await recordsTable(slug, null, true);
+  return pageHead({ title: t ? esc(t.name) : "", icon: t && t.icon, sub: T("All organizations") }) + await recordsTable(slug, null, true);
 }
 
 async function fieldInput(f, v, orgId) {
   const name = "d." + f.key; v = v ?? "";
   switch (f.type) {
     case "textarea": return `<textarea name="${name}">${esc(v)}</textarea>`;
-    case "bool": return `<label class="check"><input type="checkbox" name="${name}" ${v ? "checked" : ""}> Yes</label>`;
-    case "select": return `<select name="${name}"><option value="">Select…</option>${(f.options || []).map(o => `<option ${o === v ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
-    case "ref": { const recs = await GET(`/api/records?type=${f.ref}&org_id=${orgId}`); return `<select name="${name}"><option value="">None</option>${recs.map(r => `<option value="${r.id}" ${String(r.id) === String(v) ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>`; }
+    case "bool": return `<label class="check"><input type="checkbox" name="${name}" ${v ? "checked" : ""}> ${T("Yes")}</label>`;
+    case "select": return `<select name="${name}"><option value="">${T("Select…")}</option>${(f.options || []).map(o => `<option value="${esc(o)}" ${o === v ? "selected" : ""}>${esc(label(o))}</option>`).join("")}</select>`;
+    case "ref": { const recs = await GET(`/api/records?type=${f.ref}&org_id=${orgId}`); return `<select name="${name}"><option value="">${T("None")}</option>${recs.map(r => `<option value="${r.id}" ${String(r.id) === String(v) ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select>`; }
     case "date": return `<input type="date" name="${name}" value="${esc(v)}">`;
     case "number": return `<input type="number" name="${name}" value="${esc(v)}">`;
     case "email": return `<input type="email" name="${name}" value="${esc(v)}">`;
@@ -364,99 +387,99 @@ async function fieldInput(f, v, orgId) {
   }
 }
 async function recordForm(t, orgId, r = { data: {} }) {
-  const inputs = await Promise.all(t.fields.map(async f => `<div class="f ${f.type === "textarea" ? "wide" : ""}"><label>${esc(f.label)}${f.required ? ' <span class="faint">(required)</span>' : ""}</label>${await fieldInput(f, r.data[f.key], orgId)}</div>`));
-  formModal(`${r.id ? "Edit" : "New"} ${esc(singular(t.name).toLowerCase())}`, "saveRecord", `
+  const inputs = await Promise.all(t.fields.map(async f => `<div class="f ${f.type === "textarea" ? "wide" : ""}"><label>${esc(f.label)}${f.required ? ` <span class="faint">${T("(required)")}</span>` : ""}</label>${await fieldInput(f, r.data[f.key], orgId)}</div>`));
+  formModal(T(r.id ? "Edit {0}" : "New {0}", esc(singular(t.name).toLowerCase())), "saveRecord", `
   <input type="hidden" name="id" value="${r.id || ""}"><input type="hidden" name="org_id" value="${orgId}"><input type="hidden" name="type" value="${t.slug}">
-  <div class="formgrid"><div class="f wide"><label>Name</label><input name="name" required value="${esc(r.name)}"></div>${inputs.join("")}
-  <div class="f wide"><label>Tags</label><input name="tags" value="${esc(r.tags)}" placeholder="Comma separated"></div></div>
-  ${r.id ? `<label class="check"><input type="checkbox" name="archived" ${r.archived ? "checked" : ""}> Archived (hidden from lists and health score)</label>` : ""}`, { wide: true, submit: r.id ? "Save changes" : "Create" });
+  <div class="formgrid"><div class="f wide"><label>${T("Name")}</label><input name="name" required value="${esc(r.name)}"></div>${inputs.join("")}
+  <div class="f wide"><label>${T("Tags")}</label><input name="tags" value="${esc(r.tags)}" placeholder="${T("Comma separated")}"></div></div>
+  ${r.id ? `<label class="check"><input type="checkbox" name="archived" ${r.archived ? "checked" : ""}> ${T("Archived (hidden from lists and health score)")}</label>` : ""}`, { wide: true, submit: r.id ? T("Save changes") : T("Create") });
 }
 A.newRecord = el => recordForm(typeBy(el.dataset.type), +el.dataset.org);
 A.editRecord = async el => { const r = await GET("/api/records/" + el.dataset.id); recordForm(typeBy(r.type), r.org_id, r); };
 F.saveRecord = async (f, d) => {
   const id = d.id; delete d.id; d.org_id = +d.org_id; d.archived = !!d.archived;
   const r = id ? await PUT("/api/records/" + id, d) : await POST("/api/records", d);
-  closeModal(); toast(id ? "Changes saved" : "Record created"); if (location.hash === "#/record/" + r.id) route(); else location.hash = "#/record/" + r.id;
+  closeModal(); toast(id ? T("Changes saved") : T("Record created")); if (location.hash === "#/record/" + r.id) route(); else location.hash = "#/record/" + r.id;
 };
 A.delRecord = async el => {
-  if (!confirm("Delete this record permanently?\n\nTo keep its history, edit it and mark it Archived instead.")) return;
-  const r = await GET("/api/records/" + el.dataset.id); await DEL("/api/records/" + el.dataset.id); toast("Record deleted"); location.hash = `#/org/${r.org_id}/${r.type}`;
+  if (!confirm(T("Delete this record permanently?\n\nTo keep its history, edit it and mark it Archived instead."))) return;
+  const r = await GET("/api/records/" + el.dataset.id); await DEL("/api/records/" + el.dataset.id); toast(T("Record deleted")); location.hash = `#/org/${r.org_id}/${r.type}`;
 };
 async function pageRecord(id) {
   const r = await GET("/api/records/" + id), t = typeBy(r.type), refs = await refNames(r.org_id, t);
   return pageHead({
     trail: [[r.org_name, "#/org/" + r.org_id], [t.name, `#/org/${r.org_id}/${r.type}`]], title: esc(r.name), icon: t.icon,
-    extra: r.archived ? ` <span class="badge">Archived</span>` : "", sub: `Updated ${fmt(r.updated)} by ${esc(r.updated_by)}${r.source !== "manual" ? ` · Source: ${esc(r.source)}` : ""}`,
-    actions: (canEdit() ? btn("Edit", "editRecord", `data-id="${id}"`, "", "pencil") : "") + btn("Print", "print", "", "", "printer") + (canEdit() ? btn("Delete", "delRecord", `data-id="${id}"`, "danger", "trash-2") : "")
-  }) + `<div class="grid side-panel">${card("Details", `<div class="fields">${t.fields.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, r.data[f.key], refs)}</div>`).join("")}
-   <div class="k">Tags</div><div>${r.tags ? r.tags.split(",").map(x => `<span class="badge">${esc(x.trim())}</span>`).join(" ") : '<span class="empty-v">—</span>'}</div></div>`, { flush: true })}
+    extra: r.archived ? ` <span class="badge">${T("Archived")}</span>` : "", sub: `${T("Updated")} ${fmt(r.updated)} ${T("by")} ${esc(r.updated_by)}${r.source !== "manual" ? ` · ${T("Source:")} ${esc(r.source)}` : ""}`,
+    actions: (canEdit() ? btn(T("Edit"), "editRecord", `data-id="${id}"`, "", "pencil") : "") + btn(T("Print"), "print", "", "", "printer") + (canEdit() ? btn(T("Delete"), "delRecord", `data-id="${id}"`, "danger", "trash-2") : "")
+  }) + `<div class="grid side-panel">${card(T("Details"), `<div class="fields">${t.fields.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, r.data[f.key], refs)}</div>`).join("")}
+   <div class="k">${T("Tags")}</div><div>${r.tags ? r.tags.split(",").map(x => `<span class="badge">${esc(x.trim())}</span>`).join(" ") : '<span class="empty-v">—</span>'}</div></div>`, { flush: true })}
   <div>${servicesCard(r)}${await filesCard("record", id)}${await relationsCard("record", id)}</div></div>`;
 }
 
 function servicesCard(r) {
   const id = k => String(r.data[k] || "").replace(/\s/g, ""), remote = [];
-  const open = (label, href, v) => `<tr><td class="strong">${label}</td><td class="mono small">${esc(v)} ${copyBtn(v)}</td><td class="num">${href ? `<a class="btn sm primary" href="${esc(href)}" ${href.startsWith("http") ? 'target="_blank" rel="noopener noreferrer"' : ""}>Connect</a>` : ""}</td></tr>`;
+  const open = (label, href, v) => `<tr><td class="strong">${label}</td><td class="mono small">${esc(v)} ${copyBtn(v)}</td><td class="num">${href ? `<a class="btn sm primary" href="${esc(href)}" ${href.startsWith("http") ? 'target="_blank" rel="noopener noreferrer"' : ""}>${T("Connect")}</a>` : ""}</td></tr>`;
   if (id("teamviewer_id")) remote.push(open("TeamViewer", "https://start.teamviewer.com/" + encodeURIComponent(id("teamviewer_id")), id("teamviewer_id")));
   if (id("anydesk_id")) remote.push(open("AnyDesk", "anydesk:" + encodeURIComponent(id("anydesk_id")), id("anydesk_id")));
   if (id("anyviewer_id")) remote.push(open("AnyViewer", "", id("anyviewer_id")));
-  const links = (r.links || []).map(l => `<tr><td class="strong">${esc(l.service)} <span class="small muted" style="font-weight:400">${ago(l.seen)}</span><div style="margin-top:3px">${l.detail ? `<span class="badge ${STATE_TONE[l.state] || ""}" style="white-space:normal;text-align:left;height:auto">${esc(l.detail)}</span>` : ""}</div></td><td class="num">${/^https?:\/\//i.test(l.url) ? `<a class="btn sm ${l.kind === "rhinoconnect" ? "primary" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.kind === "rhinoconnect" ? "Connect" : "Open"}</a>` : ""}</td></tr>`);
-  return (remote.length ? card("Remote access", `<table>${remote.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "") + (links.length ? card("Connected services", `<table>${links.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "");
+  const links = (r.links || []).map(l => `<tr><td class="strong">${esc(l.service)} <span class="small muted" style="font-weight:400">${ago(l.seen)}</span><div style="margin-top:3px">${l.detail ? `<span class="badge ${STATE_TONE[l.state] || ""}" style="white-space:normal;text-align:left;height:auto">${esc(TS(l.detail))}</span>` : ""}</div></td><td class="num">${/^https?:\/\//i.test(l.url) ? `<a class="btn sm ${l.kind === "rhinoconnect" ? "primary" : ""}" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${l.kind === "rhinoconnect" ? T("Connect") : T("Open")}</a>` : ""}</td></tr>`);
+  return (remote.length ? card(T("Remote access"), `<table>${remote.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "") + (links.length ? card(T("Connected services"), `<table>${links.join("")}</table>`, { flush: true }) + '<div style="height:16px"></div>' : "");
 }
 
 /* ---------- relationships */
 async function relationsCard(kind, id) {
   const rel = await GET(`/api/relations?kind=${kind}&id=${id}`);
-  return card("Related items", `<div class="list">${rel.length ? rel.map(x => `<a class="item" href="${hrefFor(x.kind, x.id)}"><span class="cell-ic">${ic(x.icon)}<span>${esc(x.label)}<small>${esc(x.sub)}${x.note && x.note !== "via field" ? ` · ${esc(x.note)}` : ""}</small></span></span>${x.relation_id && canEdit() ? `<span class="icon-link" data-act="unlink" data-id="${x.relation_id}" title="Remove link">${ic("unlink", "sm")}</span>` : ""}</a>`).join("")
-    : empty("No related items. Link the passwords, backups, runbooks and vendors that belong with this.", "link-2")}</div>`,
-    { flush: true, actions: canEdit() ? btn("Link", "linkPicker", `data-kind="${kind}" data-id="${id}"`, "sm", "plus") : "" });
+  return card(T("Related items"), `<div class="list">${rel.length ? rel.map(x => `<a class="item" href="${hrefFor(x.kind, x.id)}"><span class="cell-ic">${ic(x.icon)}<span>${esc(x.label)}<small>${esc(subText(x.sub))}${x.note && x.note !== "via field" ? ` · ${esc(x.note)}` : ""}</small></span></span>${x.relation_id && canEdit() ? `<span class="icon-link" data-act="unlink" data-id="${x.relation_id}" title="${T("Remove link")}">${ic("unlink", "sm")}</span>` : ""}</a>`).join("")
+    : empty(T("No related items. Link the passwords, backups, runbooks and vendors that belong with this."), "link-2")}</div>`,
+    { flush: true, actions: canEdit() ? btn(T("Link"), "linkPicker", `data-kind="${kind}" data-id="${id}"`, "sm", "plus") : "" });
 }
 A.linkPicker = el => {
-  modal(`<div class="modal-h"><h2>Link an item</h2><a class="btn ghost icon" data-act="close">${ic("x")}</a></div><div class="modal-b">
-  <div class="f"><label>Find</label><input id="lp-q" placeholder="Search assets, passwords and documents" data-kind="${el.dataset.kind}" data-id="${el.dataset.id}"></div>
-  <div class="f"><label>Relationship <span class="faint">(optional)</span></label><input id="lp-note" placeholder="e.g. admin login, backs up, runs on"></div>
-  <div class="card list" id="lp-res">${empty("Type at least two characters.", "search")}</div></div>`);
+  modal(`<div class="modal-h"><h2>${T("Link an item")}</h2><a class="btn ghost icon" data-act="close">${ic("x")}</a></div><div class="modal-b">
+  <div class="f"><label>${T("Find")}</label><input id="lp-q" placeholder="${T("Search assets, passwords and documents")}" data-kind="${el.dataset.kind}" data-id="${el.dataset.id}"></div>
+  <div class="f"><label>${T("Relationship")} <span class="faint">${T("(optional)")}</span></label><input id="lp-note" placeholder="${T("e.g. admin login, backs up, runs on")}"></div>
+  <div class="card list" id="lp-res">${empty(T("Type at least two characters."), "search")}</div></div>`);
   let t; $("#lp-q").addEventListener("input", e => {
     clearTimeout(t); t = setTimeout(async () => {
       const res = e.target.value.length < 2 ? [] : await GET("/api/search?q=" + encodeURIComponent(e.target.value));
       const items = res.filter(x => !(x.kind === el.dataset.kind && String(x.id) === el.dataset.id)).slice(0, 15);
-      $("#lp-res").innerHTML = items.length ? items.map(x => `<a class="item" data-act="doLink" data-kind="${x.kind}" data-id="${x.id}"><span class="cell-ic">${ic(x.icon)}<span>${esc(x.label)}<small>${esc(x.sub)}</small></span></span>${ic("plus", "sm")}</a>`).join("") : empty("No matches.", "search");
+      $("#lp-res").innerHTML = items.length ? items.map(x => `<a class="item" data-act="doLink" data-kind="${x.kind}" data-id="${x.id}"><span class="cell-ic">${ic(x.icon)}<span>${esc(x.label)}<small>${esc(subText(x.sub))}</small></span></span>${ic("plus", "sm")}</a>`).join("") : empty(T("No matches."), "search");
     }, 180);
   });
 };
 A.doLink = async el => {
   const q = $("#lp-q");
   await POST("/api/relations", { a_kind: q.dataset.kind, a_id: +q.dataset.id, b_kind: el.dataset.kind, b_id: +el.dataset.id, note: $("#lp-note").value });
-  closeModal(); toast("Items linked"); route();
+  closeModal(); toast(T("Items linked")); route();
 };
-A.unlink = async el => { await DEL("/api/relations/" + el.dataset.id); toast("Link removed"); route(); };
+A.unlink = async el => { await DEL("/api/relations/" + el.dataset.id); toast(T("Link removed")); route(); };
 
 /* ---------- passwords */
 async function passwordsTable(orgId) {
   const rows = await GET(`/api/passwords${orgId ? "?org_id=" + orgId : ""}`);
-  return `<div class="toolbar"><input placeholder="Filter passwords" data-init="filter">${canEdit() && orgId ? btn("Add password", "newPw", `data-org="${orgId}"`, "primary", "plus") : ""}</div>` +
-    card("", rows.length ? `<table class="filterable"><tr><th>Name</th>${orgId ? "" : "<th>Organization</th>"}<th>Category</th><th>Username</th><th>Password</th><th>Rotation</th><th></th></tr>
-  ${rows.map(p => `<tr class="click" data-href="#/password/${p.id}"><td><b>${esc(p.name)}</b></td>${orgId ? "" : `<td>${esc(p.org_name)}</td>`}<td>${esc(p.category)}</td>
+  return `<div class="toolbar"><input placeholder="${T("Filter passwords")}" data-init="filter">${canEdit() && orgId ? btn(T("Add password"), "newPw", `data-org="${orgId}"`, "primary", "plus") : ""}</div>` +
+    card("", rows.length ? `<table class="filterable"><tr><th>${T("Name")}</th>${orgId ? "" : `<th>${T("Organization")}</th>`}<th>${T("Category")}</th><th>${T("Username")}</th><th>${T("Password")}</th><th>${T("Rotation")}</th><th></th></tr>
+  ${rows.map(p => `<tr class="click" data-href="#/password/${p.id}"><td><b>${esc(p.name)}</b></td>${orgId ? "" : `<td>${esc(p.org_name)}</td>`}<td>${esc(T(p.category))}</td>
   <td>${p.username ? `<span class="mono">${esc(p.username)}</span> ${copyBtn(p.username)}` : '<span class="empty-v">—</span>'}</td>
-  <td class="nowrap">${canEdit() ? `<span class="secret" id="pw-${p.id}">••••••••••</span> <a class="icon-link" data-act="reveal" data-id="${p.id}" title="Show for 20 seconds">${ic("eye", "sm")}</a><a class="icon-link" data-act="copyPw" data-id="${p.id}" title="Copy password">${ic("copy", "sm")}</a>` : '<span class="faint">Hidden</span>'}</td>
-  <td>${p.rotate_days ? `<span class="badge ${p.overdue ? "bad" : "ok"}">${p.overdue ? "Overdue" : "Due"} ${esc(p.rotation_due)}</span>` : '<span class="faint small">No policy</span>'}</td>
+  <td class="nowrap">${canEdit() ? `<span class="secret" id="pw-${p.id}">••••••••••</span> <a class="icon-link" data-act="reveal" data-id="${p.id}" title="${T("Show for 20 seconds")}">${ic("eye", "sm")}</a><a class="icon-link" data-act="copyPw" data-id="${p.id}" title="${T("Copy password")}">${ic("copy", "sm")}</a>` : `<span class="faint">${T("Hidden")}</span>`}</td>
+  <td>${p.rotate_days ? `<span class="badge ${p.overdue ? "bad" : "ok"}">${p.overdue ? T("Overdue") : T("Due")} ${esc(p.rotation_due)}</span>` : `<span class="faint small">${T("No policy")}</span>`}</td>
   <td class="num">${p.url ? `<a class="icon-link" href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer" title="${esc(p.url)}">${ic("external-link", "sm")}</a>` : ""}</td></tr>`).join("")}</table>`
-      : empty("No passwords stored. Passwords are encrypted at rest and every view is logged.", "key-round"), { flush: true });
+      : empty(T("No passwords stored. Passwords are encrypted at rest and every view is logged."), "key-round"), { flush: true });
 }
-async function pageVault() { return pageHead({ title: "Passwords", icon: "key-round", sub: "All organizations. Every view and copy is recorded in the audit log." }) + await passwordsTable(null); }
+async function pageVault() { return pageHead({ title: T("Passwords"), icon: "key-round", sub: T("All organizations. Every view and copy is recorded in the audit log.") }) + await passwordsTable(null); }
 A.reveal = async el => {
   const s = await POST(`/api/passwords/${el.dataset.id}/reveal`); const span = $("#pw-" + el.dataset.id);
   span.textContent = s.password; setTimeout(() => { if (span) span.textContent = "••••••••••"; }, 20000);
 };
 A.copyPw = async el => { const s = await POST(`/api/passwords/${el.dataset.id}/reveal`); copy(s.password); };
 function pwForm(orgId, p = {}) {
-  formModal(p.id ? "Edit password" : "New password", "savePw", `<input type="hidden" name="id" value="${p.id || ""}"><input type="hidden" name="org_id" value="${orgId}">
-  <div class="formgrid"><div class="f"><label>Name</label><input name="name" required value="${esc(p.name)}" placeholder="e.g. Domain administrator"></div>
-  <div class="f"><label>Category</label><input name="category" list="pwcats" value="${esc(p.category || "General")}"><datalist id="pwcats">${["Active Directory", "Microsoft 365", "Network Device", "Server Local Admin", "Application", "Vendor Portal", "Wi-Fi", "Domain Registrar", "Backup", "Service Account", "Database"].map(c => `<option>${c}</option>`).join("")}</datalist></div>
-  <div class="f"><label>Username</label><input name="username" value="${esc(p.username)}" autocomplete="off" class="mono" spellcheck="false"></div>
-  <div class="f"><label>Password</label><div class="row" style="flex-wrap:nowrap"><input name="password" id="pwfield" type="text" class="mono" spellcheck="false" autocomplete="new-password" ${p.id ? 'placeholder="Leave blank to keep current"' : "required"}>${btn("", "genPw", 'title="Generate"', "icon", "dices")}</div></div>
-  <div class="f"><label>URL</label><input name="url" value="${esc(p.url)}" placeholder="https://"></div>
-  <div class="f"><label>Rotate every</label><div class="row" style="flex-wrap:nowrap"><input name="rotate_days" type="number" min="0" value="${p.rotate_days || 0}" style="max-width:110px"><span class="muted">days (0 = no policy)</span></div></div>
-  <div class="f wide"><label>Notes</label><textarea name="notes" placeholder="Encrypted along with the password">${esc(p.notes)}</textarea></div></div>`, { submit: p.id ? "Save changes" : "Save password" });
+  formModal(p.id ? T("Edit password") : T("New password"), "savePw", `<input type="hidden" name="id" value="${p.id || ""}"><input type="hidden" name="org_id" value="${orgId}">
+  <div class="formgrid"><div class="f"><label>${T("Name")}</label><input name="name" required value="${esc(p.name)}" placeholder="${T("e.g. Domain administrator")}"></div>
+  <div class="f"><label>${T("Category")}</label><input name="category" list="pwcats" value="${esc(p.category || T("General"))}"><datalist id="pwcats">${[T("Active Directory"), T("Microsoft 365"), T("Network Device"), T("Server Local Admin"), T("Application"), T("Vendor Portal"), "Wi-Fi", T("Domain Registrar"), T("Backup"), T("Service Account"), T("Database")].map(c => `<option>${c}</option>`).join("")}</datalist></div>
+  <div class="f"><label>${T("Username")}</label><input name="username" value="${esc(p.username)}" autocomplete="off" class="mono" spellcheck="false"></div>
+  <div class="f"><label>${T("Password")}</label><div class="row" style="flex-wrap:nowrap"><input name="password" id="pwfield" type="text" class="mono" spellcheck="false" autocomplete="new-password" ${p.id ? `placeholder="${T("Leave blank to keep current")}"` : "required"}>${btn("", "genPw", `title="${T("Generate")}"`, "icon", "dices")}</div></div>
+  <div class="f"><label>${T("URL")}</label><input name="url" value="${esc(p.url)}" placeholder="https://"></div>
+  <div class="f"><label>${T("Rotate every")}</label><div class="row" style="flex-wrap:nowrap"><input name="rotate_days" type="number" min="0" value="${p.rotate_days || 0}" style="max-width:110px"><span class="muted">${T("days (0 = no policy)")}</span></div></div>
+  <div class="f wide"><label>${T("Notes")}</label><textarea name="notes" placeholder="${T("Encrypted along with the password")}">${esc(p.notes)}</textarea></div></div>`, { submit: p.id ? T("Save changes") : T("Save password") });
 }
 A.newPw = el => pwForm(+el.dataset.org);
 A.editPw = async el => { const [list, s] = await Promise.all([GET("/api/passwords"), POST(`/api/passwords/${el.dataset.id}/reveal`)]); const x = list.find(i => i.id === +el.dataset.id); pwForm(x.org_id, { ...x, notes: s.notes }); };
@@ -464,26 +487,26 @@ A.genPw = async () => { $("#pwfield").value = (await GET("/api/generate-password
 F.savePw = async (f, d) => {
   const id = d.id; delete d.id; d.org_id = +d.org_id; d.rotate_days = +d.rotate_days || 0; if (id && !d.password) d.password = null;
   const p = id ? await PUT("/api/passwords/" + id, d) : await POST("/api/passwords", d);
-  closeModal(); toast(id ? "Password updated" : "Password saved"); if (location.hash === "#/password/" + p.id) route(); else location.hash = "#/password/" + p.id;
+  closeModal(); toast(id ? T("Password updated") : T("Password saved")); if (location.hash === "#/password/" + p.id) route(); else location.hash = "#/password/" + p.id;
 };
-A.delPw = async el => { if (!confirm("Delete this password permanently?")) return; await DEL("/api/passwords/" + el.dataset.id); toast("Password deleted"); location.hash = "#/org/" + el.dataset.org + "/passwords"; };
+A.delPw = async el => { if (!confirm(T("Delete this password permanently?"))) return; await DEL("/api/passwords/" + el.dataset.id); toast(T("Password deleted")); location.hash = "#/org/" + el.dataset.org + "/passwords"; };
 async function pagePassword(id) {
-  const p = (await GET("/api/passwords")).find(x => x.id === id); if (!p) return empty("Password not found.");
+  const p = (await GET("/api/passwords")).find(x => x.id === id); if (!p) return empty(T("Password not found."));
   const link = p.url ? `<a href="${esc(safeUrl(p.url))}" target="_blank" rel="noopener noreferrer">${esc(p.url)} ${ic("arrow-up-right", "sm")}</a>` : '<span class="empty-v">—</span>';
   return pageHead({
-    trail: [[p.org_name, "#/org/" + p.org_id], ["Passwords", `#/org/${p.org_id}/passwords`]], title: esc(p.name), icon: "key-round", sub: `Updated ${fmt(p.updated)} by ${esc(p.updated_by)}`,
-    actions: canEdit() ? btn("Edit", "editPw", `data-id="${id}"`, "", "pencil") + btn("Delete", "delPw", `data-id="${id}" data-org="${p.org_id}"`, "danger", "trash-2") : ""
-  }) + `<div class="grid side-panel">${card("Credential", `<div class="fields">
-   <div class="k">Category</div><div>${esc(p.category)}</div>
-   <div class="k">Username</div><div>${p.username ? `<span class="mono">${esc(p.username)}</span> ${copyBtn(p.username)}` : '<span class="empty-v">—</span>'}</div>
-   <div class="k">Password</div><div>${canEdit() ? `<span class="secret" id="pw-${p.id}">••••••••••</span> <a class="icon-link" data-act="reveal" data-id="${p.id}" title="Show for 20 seconds">${ic("eye", "sm")}</a><a class="icon-link" data-act="copyPw" data-id="${p.id}" title="Copy">${ic("copy", "sm")}</a>` : '<span class="faint">Viewers cannot see passwords</span>'}</div>
-   <div class="k">URL</div><div>${link}</div>
-   <div class="k">Rotation</div><div>${p.rotate_days ? `Every ${p.rotate_days} days <span class="badge ${p.overdue ? "bad" : "ok"}">${p.overdue ? "Overdue since" : "Next due"} ${esc(p.rotation_due)}</span>` : '<span class="empty-v">No policy</span>'}</div>
-   <div class="k">Last changed</div><div>${fmt(p.rotated_at)}</div>
-   <div class="k">Notes</div><div>${canEdit() ? `<a data-act="revealNotes" data-id="${p.id}">Show notes</a><div id="notes-${p.id}" class="pre"></div>` : '<span class="empty-v">—</span>'}</div></div>`, { flush: true, meta: "Views are logged" })}
+    trail: [[p.org_name, "#/org/" + p.org_id], [T("Passwords"), `#/org/${p.org_id}/passwords`]], title: esc(p.name), icon: "key-round", sub: `${T("Updated")} ${fmt(p.updated)} ${T("by")} ${esc(p.updated_by)}`,
+    actions: canEdit() ? btn(T("Edit"), "editPw", `data-id="${id}"`, "", "pencil") + btn(T("Delete"), "delPw", `data-id="${id}" data-org="${p.org_id}"`, "danger", "trash-2") : ""
+  }) + `<div class="grid side-panel">${card(T("Credential"), `<div class="fields">
+   <div class="k">${T("Category")}</div><div>${esc(T(p.category))}</div>
+   <div class="k">${T("Username")}</div><div>${p.username ? `<span class="mono">${esc(p.username)}</span> ${copyBtn(p.username)}` : '<span class="empty-v">—</span>'}</div>
+   <div class="k">${T("Password")}</div><div>${canEdit() ? `<span class="secret" id="pw-${p.id}">••••••••••</span> <a class="icon-link" data-act="reveal" data-id="${p.id}" title="${T("Show for 20 seconds")}">${ic("eye", "sm")}</a><a class="icon-link" data-act="copyPw" data-id="${p.id}" title="${T("Copy")}">${ic("copy", "sm")}</a>` : `<span class="faint">${T("Viewers cannot see passwords")}</span>`}</div>
+   <div class="k">${T("URL")}</div><div>${link}</div>
+   <div class="k">${T("Rotation")}</div><div>${p.rotate_days ? `${T("Every")} ${p.rotate_days} ${T("days")} <span class="badge ${p.overdue ? "bad" : "ok"}">${p.overdue ? T("Overdue since") : T("Next due")} ${esc(p.rotation_due)}</span>` : `<span class="empty-v">${T("No policy")}</span>`}</div>
+   <div class="k">${T("Last changed")}</div><div>${fmt(p.rotated_at)}</div>
+   <div class="k">${T("Notes")}</div><div>${canEdit() ? `<a data-act="revealNotes" data-id="${p.id}">${T("Show notes")}</a><div id="notes-${p.id}" class="pre"></div>` : '<span class="empty-v">—</span>'}</div></div>`, { flush: true, meta: T("Views are logged") })}
   ${await relationsCard("password", id)}</div>`;
 }
-A.revealNotes = async el => { const s = await POST(`/api/passwords/${el.dataset.id}/reveal`); $("#notes-" + el.dataset.id).textContent = s.notes || "No notes."; el.remove(); };
+A.revealNotes = async el => { const s = await POST(`/api/passwords/${el.dataset.id}/reveal`); $("#notes-" + el.dataset.id).textContent = s.notes || T("No notes."); el.remove(); };
 
 /* ---------- documents */
 const TEMPLATES = {
@@ -496,51 +519,52 @@ const TEMPLATES = {
   "Server runbook": "## Purpose\n\n## Specifications\n- Operating system:\n- Roles and services:\n- Applications:\n\n## Startup and shutdown order\n1. \n\n## Patching\n- Window:\n- Reboot notes:\n\n## Monitoring\n\n## Known issues\n| Symptom | Resolution |\n|---|---|",
   "Standard operating procedure": "## Purpose\n\n## Scope\n\n## Prerequisites\n\n## Procedure\n1. \n2. \n3. \n\n## Verification\n\n## Rollback",
 };
+const templates = () => (LANG && LANG.templates) || TEMPLATES;
 async function docsList(orgId) {
   const docs = await GET(orgId ? `/api/documents?org_id=${orgId}` : `/api/documents?scope=global`);
   const folders = {}; docs.forEach(d => (folders[d.folder] = folders[d.folder] || []).push(d));
-  return `<div class="toolbar"><input placeholder="Filter documents" data-init="filter">${canEdit() ? lbtn("New document", `#/newdoc/${orgId || "kb"}`, "primary", "file-plus") : ""}</div>` +
-    (docs.length ? `<div class="grid">${Object.keys(folders).sort().map(f => card(`<span class="cell-ic">${ic("folder")}${esc(f)}</span>`, `<table class="filterable">${folders[f].map(d => `<tr class="click" data-href="#/doc/${d.id}"><td><b>${esc(d.title)}</b> ${d.tags ? d.tags.split(",").map(t => `<span class="badge">${esc(t.trim())}</span>`).join(" ") : ""}</td><td class="muted small nowrap" style="width:240px">Updated ${ago(d.updated)} by ${esc(d.updated_by.split("@")[0])}</td><td class="num nowrap" style="width:150px">${d.shared ? '<span class="badge ok">Shared</span> ' : ""}${d.stale ? '<span class="badge warn">Review due</span>' : ""}</td></tr>`).join("")}</table>`, { flush: true, meta: `${folders[f].length}` })).join("")}</div>`
-      : card("", empty("No documents yet. Templates are available for network overviews, onboarding, offboarding, backups, IR contacts, runbooks and SOPs.", "file-text")));
+  return `<div class="toolbar"><input placeholder="${T("Filter documents")}" data-init="filter">${canEdit() ? lbtn(T("New document"), `#/newdoc/${orgId || "kb"}`, "primary", "file-plus") : ""}</div>` +
+    (docs.length ? `<div class="grid">${Object.keys(folders).sort().map(f => card(`<span class="cell-ic">${ic("folder")}${esc(T(f))}</span>`, `<table class="filterable">${folders[f].map(d => `<tr class="click" data-href="#/doc/${d.id}"><td><b>${esc(d.title)}</b> ${d.tags ? d.tags.split(",").map(t => `<span class="badge">${esc(t.trim())}</span>`).join(" ") : ""}</td><td class="muted small nowrap" style="width:240px">${T("Updated")} ${ago(d.updated)} ${T("by")} ${esc(d.updated_by.split("@")[0])}</td><td class="num nowrap" style="width:150px">${d.shared ? `<span class="badge ok">${T("Shared")}</span> ` : ""}${d.stale ? `<span class="badge warn">${T("Review due")}</span>` : ""}</td></tr>`).join("")}</table>`, { flush: true, meta: `${folders[f].length}` })).join("")}</div>`
+      : card("", empty(T("No documents yet. Templates are available for network overviews, onboarding, offboarding, backups, IR contacts, runbooks and SOPs."), "file-text")));
 }
-async function pageKB() { return pageHead({ title: "Knowledge Base", icon: "book-open", sub: "Internal standards, procedures and how-tos shared across all organizations" }) + await docsList(null); }
+async function pageKB() { return pageHead({ title: T("Knowledge Base"), icon: "book-open", sub: T("Internal standards, procedures and how-tos shared across all organizations") }) + await docsList(null); }
 async function pageDoc(id) {
   const d = await GET("/api/documents/" + id);
-  const trail = d.org_id ? [[d.org_name, "#/org/" + d.org_id], ["Documents", `#/org/${d.org_id}/documents`], [d.folder]] : [["Knowledge Base", "#/kb"], [d.folder]];
+  const trail = d.org_id ? [[d.org_name, "#/org/" + d.org_id], [T("Documents"), `#/org/${d.org_id}/documents`], [T(d.folder)]] : [[T("Knowledge Base"), "#/kb"], [T(d.folder)]];
   return pageHead({
-    trail, title: esc(d.title), extra: (d.shared ? ` <span class="badge ok">Shared</span>` : "") + (d.stale ? ` <span class="badge warn">Review due</span>` : ""), sub: `Updated ${fmt(d.updated)} by ${esc(d.updated_by)} · Last reviewed ${fmtD(d.reviewed)}`,
-    actions: (canEdit() ? lbtn("Edit", `#/doc/${id}/edit`, "", "pencil") + btn("Mark reviewed", "reviewed", `data-id="${id}"`, "", "check") + (d.org_id ? btn(d.shared ? "Stop sharing" : "Share with client", "shareDoc", `data-id="${id}" data-on="${d.shared ? "" : 1}"`, "", d.shared ? "eye-off" : "eye") : "") : "") + btn("History", "versions", `data-id="${id}"`, "", "history") + (canEdit() ? btn(d.letterhead ? "Remove letterhead" : "Add letterhead", "brandDoc", `data-id="${id}" data-on="${d.letterhead ? "" : 1}"`, "", "tag") : "") + btn("Print or save as PDF", "printDoc", "", "", "printer") +
-      (canEdit() ? btn("Delete", "delDoc", `data-id="${id}" data-org="${d.org_id || ""}"`, "danger", "trash-2") : "")
-  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px${accent(d.letterhead)}">${letterhead(d.letterhead)}${md(d.body) || '<span class="muted">This document is empty.</span>'}</div></div><div>${await filesCard("document", id, !!d.org_id)}${await relationsCard("document", id)}</div></div>`;
+    trail, title: esc(d.title), extra: (d.shared ? ` <span class="badge ok">${T("Shared")}</span>` : "") + (d.stale ? ` <span class="badge warn">${T("Review due")}</span>` : ""), sub: `${T("Updated")} ${fmt(d.updated)} ${T("by")} ${esc(d.updated_by)} · ${T("Last reviewed")} ${fmtD(d.reviewed)}`,
+    actions: (canEdit() ? lbtn(T("Edit"), `#/doc/${id}/edit`, "", "pencil") + btn(T("Mark reviewed"), "reviewed", `data-id="${id}"`, "", "check") + (d.org_id ? btn(d.shared ? T("Stop sharing") : T("Share with client"), "shareDoc", `data-id="${id}" data-on="${d.shared ? "" : 1}"`, "", d.shared ? "eye-off" : "eye") : "") : "") + btn(T("History"), "versions", `data-id="${id}"`, "", "history") + (canEdit() ? btn(d.letterhead ? T("Remove letterhead") : T("Add letterhead"), "brandDoc", `data-id="${id}" data-on="${d.letterhead ? "" : 1}"`, "", "tag") : "") + btn(T("Print or save as PDF"), "printDoc", "", "", "printer") +
+      (canEdit() ? btn(T("Delete"), "delDoc", `data-id="${id}" data-org="${d.org_id || ""}"`, "danger", "trash-2") : "")
+  }) + `<div class="grid side-panel"><div class="card"><div class="card-b md-body" style="padding:24px 28px${accent(d.letterhead)}">${letterhead(d.letterhead)}${md(d.body) || `<span class="muted">${T("This document is empty.")}</span>`}</div></div><div>${await filesCard("document", id, !!d.org_id)}${await relationsCard("document", id)}</div></div>`;
 }
 async function pageDocEdit(id, orgKey) {
-  const d = id ? await GET("/api/documents/" + id) : { title: "", folder: "General", body: "", tags: "", review_days: 0, org_id: orgKey === "kb" ? null : +orgKey };
+  const d = id ? await GET("/api/documents/" + id) : { title: "", folder: T("General"), body: "", tags: "", review_days: 0, org_id: orgKey === "kb" ? null : +orgKey };
   const cancel = id ? "#/doc/" + id : d.org_id ? "#/org/" + d.org_id + "/documents" : "#/kb";
-  return pageHead({ title: id ? "Edit document" : "New document", actions: id ? "" : `<label style="margin:0" class="muted">Template</label><select id="tpl" data-init="tpl" style="width:220px">${Object.keys(TEMPLATES).map(k => `<option>${k}</option>`).join("")}</select>` }) +
+  return pageHead({ title: id ? T("Edit document") : T("New document"), actions: id ? "" : `<label style="margin:0" class="muted">${T("Template")}</label><select id="tpl" data-init="tpl" style="width:220px">${Object.keys(templates()).map(k => `<option>${k}</option>`).join("")}</select>` }) +
     `<form data-form="saveDoc" class="card"><div class="card-b"><input type="hidden" name="id" value="${id || ""}"><input type="hidden" name="org_id" value="${d.org_id || ""}">
-  <div class="formgrid"><div class="f"><label>Title</label><input name="title" required value="${esc(d.title)}"></div>
-  <div class="f"><label>Folder</label><input name="folder" value="${esc(d.folder)}" list="folders"><datalist id="folders">${["General", "Procedures", "Network", "Security", "Onboarding", "Offboarding", "Backups", "Incident Response", "Vendors", "Policies", "Troubleshooting"].map(x => `<option>${x}</option>`).join("")}</datalist></div>
-  <div class="f"><label>Tags</label><input name="tags" value="${esc(d.tags)}" placeholder="Comma separated"></div>
-  <div class="f"><label>Review every</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="0" name="review_days" value="${d.review_days || 0}" style="max-width:110px"><span class="muted">days (0 = default)</span></div></div></div>
-  <div class="split"><div><label>Content (Markdown)</label><textarea class="md" name="body" id="mdsrc" data-init="mdlive">${esc(d.body)}</textarea></div><div><label>Preview</label><div class="card md-body" id="mdprev" style="min-height:520px;max-height:72vh;overflow:auto;padding:16px 20px"></div></div></div></div>
-  <div class="modal-f">${lbtn("Cancel", cancel)}<button class="btn primary">${id ? "Save changes" : "Create document"}</button></div></form>`;
+  <div class="formgrid"><div class="f"><label>${T("Title")}</label><input name="title" required value="${esc(d.title)}"></div>
+  <div class="f"><label>${T("Folder")}</label><input name="folder" value="${esc(d.folder)}" list="folders"><datalist id="folders">${[T("General"), T("Procedures"), T("Network"), T("Security"), T("Onboarding"), T("Offboarding"), T("Backups"), T("Incident Response"), T("Vendors"), T("Policies"), T("Troubleshooting")].map(x => `<option>${x}</option>`).join("")}</datalist></div>
+  <div class="f"><label>${T("Tags")}</label><input name="tags" value="${esc(d.tags)}" placeholder="${T("Comma separated")}"></div>
+  <div class="f"><label>${T("Review every")}</label><div class="row" style="flex-wrap:nowrap"><input type="number" min="0" name="review_days" value="${d.review_days || 0}" style="max-width:110px"><span class="muted">${T("days (0 = default)")}</span></div></div></div>
+  <div class="split"><div><label>${T("Content (Markdown)")}</label><textarea class="md" name="body" id="mdsrc" data-init="mdlive">${esc(d.body)}</textarea></div><div><label>${T("Preview")}</label><div class="card md-body" id="mdprev" style="min-height:520px;max-height:72vh;overflow:auto;padding:16px 20px"></div></div></div></div>
+  <div class="modal-f">${lbtn(T("Cancel"), cancel)}<button class="btn primary">${id ? T("Save changes") : T("Create document")}</button></div></form>`;
 }
 INIT.mdlive = el => { const upd = () => $("#mdprev").innerHTML = md(el.value); el.addEventListener("input", upd); upd(); };
 INIT.tpl = el => el.addEventListener("change", () => {
-  const s = $("#mdsrc"); if (s.value && !confirm("Replace the current content with this template?")) return;
-  s.value = TEMPLATES[el.value]; s.dispatchEvent(new Event("input")); const t = $("input[name=title]"); if (!t.value && el.value !== "Blank") t.value = el.value;
+  const s = $("#mdsrc"); if (s.value && !confirm(T("Replace the current content with this template?"))) return;
+  s.value = templates()[el.value]; s.dispatchEvent(new Event("input")); const t = $("input[name=title]"); if (!t.value && el.selectedIndex) t.value = el.value;
 });
 F.saveDoc = async (f, d) => {
   const id = d.id; delete d.id; d.org_id = d.org_id ? +d.org_id : null; d.review_days = +d.review_days || 0;
-  const r = id ? await PUT("/api/documents/" + id, d) : await POST("/api/documents", d); toast(id ? "Document saved" : "Document created"); location.hash = "#/doc/" + r.id;
+  const r = id ? await PUT("/api/documents/" + id, d) : await POST("/api/documents", d); toast(id ? T("Document saved") : T("Document created")); location.hash = "#/doc/" + r.id;
 };
-A.reviewed = async el => { await POST(`/api/documents/${el.dataset.id}/reviewed`); toast("Marked as reviewed"); route(); };
-A.delDoc = async el => { if (!confirm("Delete this document and its version history?")) return; await DEL("/api/documents/" + el.dataset.id); toast("Document deleted"); location.hash = el.dataset.org ? `#/org/${el.dataset.org}/documents` : "#/kb"; };
+A.reviewed = async el => { await POST(`/api/documents/${el.dataset.id}/reviewed`); toast(T("Marked as reviewed")); route(); };
+A.delDoc = async el => { if (!confirm(T("Delete this document and its version history?"))) return; await DEL("/api/documents/" + el.dataset.id); toast(T("Document deleted")); location.hash = el.dataset.org ? `#/org/${el.dataset.org}/documents` : "#/kb"; };
 A.versions = async el => {
   const v = await GET(`/api/documents/${el.dataset.id}/versions`); S._versions = v;
-  modal(`<div class="modal-h"><h2>Version history</h2><a class="btn ghost icon" data-act="close">${ic("x")}</a></div><div class="modal-b"><div class="grid" style="grid-template-columns:240px 1fr">
+  modal(`<div class="modal-h"><h2>${T("Version history")}</h2><a class="btn ghost icon" data-act="close">${ic("x")}</a></div><div class="modal-b"><div class="grid" style="grid-template-columns:240px 1fr">
   <div class="card list">${v.map((x, i) => `<a class="item" data-act="showVer" data-i="${i}"><span>${fmt(x.created)}<small style="display:block;margin:0">${esc(x.author)}</small></span></a>`).join("")}</div>
-  <div class="card"><div class="card-b md-body" id="verbody" style="max-height:66vh;overflow:auto">${empty("Select a version to view it.", "history")}</div></div></div></div>`, true);
+  <div class="card"><div class="card-b md-body" id="verbody" style="max-height:66vh;overflow:auto">${empty(T("Select a version to view it."), "history")}</div></div></div></div>`, true);
 };
 A.showVer = el => { const x = S._versions[+el.dataset.i]; $("#verbody").innerHTML = `<h2>${esc(x.title)}</h2>` + md(x.body); };
 
@@ -548,75 +572,76 @@ A.showVer = el => { const x = S._versions[+el.dataset.i]; $("#verbody").innerHTM
 async function pageSearch(q) {
   const res = await GET("/api/search?q=" + encodeURIComponent(q)); const groups = {};
   res.forEach(r => (groups[r.kind] = groups[r.kind] || []).push(r));
-  const names = { org: "Organizations", record: "Assets", password: "Passwords", document: "Documents" };
-  return pageHead({ title: `Results for “${esc(q)}”`, sub: `${res.length} ${res.length === 1 ? "match" : "matches"}` }) +
-    (res.length ? `<div class="grid">${Object.keys(groups).map(k => card(names[k], `<div class="list">${groups[k].map(r => `<a class="item" href="${hrefFor(r.kind, r.id)}"><span class="cell-ic">${ic(r.icon)}<span>${esc(r.label)}<small>${esc(r.sub)}</small></span></span></a>`).join("")}</div>`, { flush: true, meta: groups[k].length })).join("")}</div>` : card("", empty("Nothing matched. Try a hostname, IP address, serial number or part of a document.", "search")));
+  const names = { org: T("Organizations"), record: T("Assets"), password: T("Passwords"), document: T("Documents") };
+  return pageHead({ title: `${T("Results for “")}${esc(q)}”`, sub: T(res.length === 1 ? "{0} match" : "{0} matches", res.length) }) +
+    (res.length ? `<div class="grid">${Object.keys(groups).map(k => card(names[k], `<div class="list">${groups[k].map(r => `<a class="item" href="${hrefFor(r.kind, r.id)}"><span class="cell-ic">${ic(r.icon)}<span>${esc(r.label)}<small>${esc(subText(r.sub))}</small></span></span></a>`).join("")}</div>`, { flush: true, meta: groups[k].length })).join("")}</div>` : card("", empty(T("Nothing matched. Try a hostname, IP address, serial number or part of a document."), "search")));
 }
 
 /* ---------- profile */
-const keysTable = keys => keys.length ? `<table><tr><th>Name</th><th>Key</th><th>Last used</th><th></th></tr>${keys.map(k => `<tr><td class="strong">${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td class="muted small">${k.last_used ? ago(k.last_used) : "Never"}</td><td class="num"><a class="btn sm danger" data-act="delKey" data-id="${k.id}">Revoke</a></td></tr>`).join("")}</table>` : empty("No API keys.", "key-square");
+const keysTable = keys => keys.length ? `<table><tr><th>${T("Name")}</th><th>${T("Key")}</th><th>${T("Last used")}</th><th></th></tr>${keys.map(k => `<tr><td class="strong">${esc(k.name)}</td><td class="mono">${esc(k.prefix)}…</td><td class="muted small">${k.last_used ? ago(k.last_used) : T("Never")}</td><td class="num"><a class="btn sm danger" data-act="delKey" data-id="${k.id}">${T("Revoke")}</a></td></tr>`).join("")}</table>` : empty(T("No API keys."), "key-square");
 async function pageProfile() {
   const keys = isClient() ? [] : await GET("/api/apikeys");
-  return pageHead({ title: "Account", sub: `${esc(S.me.email)} · ${esc(S.me.role)}` }) + `<div class="grid g2">
-  ${card("Change password", `<form data-form="chpw"><div class="f"><label>Current password</label><input type="password" name="current" required autocomplete="current-password"></div><div class="f"><label>New password</label><input type="password" name="new" minlength="10" required autocomplete="new-password"><div class="hint">At least 10 characters.</div></div><button class="btn primary">Update password</button></form>`)}
-  ${card("Authenticator app", S.me.authenticator
-    ? `<p class="muted" style="margin-top:0">You need a code from your authenticator app each time you sign in.</p><div class="row">${btn("New recovery codes", "totpCodes")}${btn("Turn off", "totpOff", "", "danger")}</div>`
-    : `<p class="muted" style="margin-top:0">Ask for a 6-digit code as well as your password when you sign in. Works with Microsoft Authenticator, Google Authenticator, Authy, 1Password and similar apps.</p>${btn("Set up authenticator", "totpStart", "", "primary", "smartphone")}`,
-    { actions: S.me.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>' })}
-  ${isClient() ? "" : card("API keys", `<p class="muted" style="margin:0 16px 12px">For scripts and automation. Send the key in the <code>X-API-Key</code> header. <a href="/api/docs" target="_blank" rel="noopener">API reference</a></p>${keysTable(keys)}
-   ${canEdit() ? `<form data-form="newKey" class="row" style="padding:12px 16px;border-top:1px solid var(--line);flex-wrap:nowrap"><input name="name" placeholder="Key name, e.g. n8n" required><button class="btn">Create key</button></form>` : ""}`, { flush: true })}</div>`;
+  return pageHead({ title: T("Account"), sub: `${esc(S.me.email)} · ${esc(roleName(S.me.role))}` }) + `<div class="grid g2">
+  ${card(T("Change password"), `<form data-form="chpw"><div class="f"><label>${T("Current password")}</label><input type="password" name="current" required autocomplete="current-password"></div><div class="f"><label>${T("New password")}</label><input type="password" name="new" minlength="10" required autocomplete="new-password"><div class="hint">${T("At least 10 characters.")}</div></div><button class="btn primary">${T("Update password")}</button></form>`)}
+  ${card(T("Authenticator app"), S.me.authenticator
+    ? `<p class="muted" style="margin-top:0">${T("You need a code from your authenticator app each time you sign in.")}</p><div class="row">${btn(T("New recovery codes"), "totpCodes")}${btn(T("Turn off"), "totpOff", "", "danger")}</div>`
+    : `<p class="muted" style="margin-top:0">${T("Ask for a 6-digit code as well as your password when you sign in. Works with Microsoft Authenticator, Google Authenticator, Authy, 1Password and similar apps.")}</p>${btn(T("Set up authenticator"), "totpStart", "", "primary", "smartphone")}`,
+    { actions: S.me.authenticator ? `<span class="badge ok">${T("On")}</span>` : `<span class="badge">${T("Off")}</span>` })}
+  ${card(T("Language"), `<form data-form="myLang"><div class="f"><label>${T("Language on this device")}</label>${langSelect(document.documentElement.lang)}</div><button class="btn primary">${T("Save language")}</button></form>`)}
+  ${isClient() ? "" : card(T("API keys"), `<p class="muted" style="margin:0 16px 12px">${T("For scripts and automation. Send the key in the")} <code>X-API-Key</code> ${T("header.")} <a href="/api/docs" target="_blank" rel="noopener">${T("API reference")}</a></p>${keysTable(keys)}
+   ${canEdit() ? `<form data-form="newKey" class="row" style="padding:12px 16px;border-top:1px solid var(--line);flex-wrap:nowrap"><input name="name" placeholder="${T("Key name, e.g. n8n")}" required><button class="btn">${T("Create key")}</button></form>` : ""}`, { flush: true })}</div>`;
 }
-F.chpw = async (f, d) => { await POST("/api/auth/password", d); toast("Password updated"); f.reset(); };
+F.chpw = async (f, d) => { await POST("/api/auth/password", d); toast(T("Password updated")); f.reset(); };
 const TOTP = "/api/auth/authenticator";
-const pwField = `<div class="f"><label>Your password</label><input type="password" name="password" required autocomplete="current-password"></div>`;
-const codeField = hint => `<div class="f"><label>Code</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">${hint}</div></div>`;
-const showRecoveryCodes = codes => modal(`<div class="modal-h"><h2>Save your recovery codes</h2></div><div class="modal-b"><p style="margin-top:0">If you lose your phone, use one of these instead of a code. Each works once. Save them in your password manager now, because you won't see them again.</p>
+const pwField = `<div class="f"><label>${T("Your password")}</label><input type="password" name="password" required autocomplete="current-password"></div>`;
+const codeField = hint => `<div class="f"><label>${T("Code")}</label><input name="code" required autocomplete="one-time-code" spellcheck="false"><div class="hint">${hint}</div></div>`;
+const showRecoveryCodes = codes => modal(`<div class="modal-h"><h2>${T("Save your recovery codes")}</h2></div><div class="modal-b"><p style="margin-top:0">${T("If you lose your phone, use one of these instead of a code. Each works once. Save them in your password manager now, because you won't see them again.")}</p>
   <pre class="secret" style="display:block;padding:10px 12px;margin:0;columns:2">${codes.map(esc).join("\n")}</pre></div>
-  <div class="modal-f">${btn("Copy codes", "copy", `data-v="${esc(codes.join("\n"))}"`, "", "copy")}${btn("I've saved them", "closeRoute", "", "primary")}</div>`);
-A.totpStart = () => formModal("Set up authenticator", "totpStart", pwField, { submit: "Continue" });
+  <div class="modal-f">${btn(T("Copy codes"), "copy", `data-v="${esc(codes.join("\n"))}"`, "", "copy")}${btn(T("I've saved them"), "closeRoute", "", "primary")}</div>`);
+A.totpStart = () => formModal(T("Set up authenticator"), "totpStart", pwField, { submit: T("Continue") });
 F.totpStart = async (f, d) => {
   const r = await POST(TOTP + "/setup", d);
-  formModal("Set up authenticator", "totpEnable", `<p style="margin-top:0">Scan this with your authenticator app, then enter the 6-digit code it shows.</p>
+  formModal(T("Set up authenticator"), "totpEnable", `<p style="margin-top:0">${T("Scan this with your authenticator app, then enter the 6-digit code it shows.")}</p>
     <div style="text-align:center"><img src="${esc(r.qr)}" alt="QR code for your authenticator app" style="width:220px;height:220px;border-radius:8px"></div>
-    <p class="small muted">Can't scan it? Enter this key in the app: <span class="secret" style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</span> ${copyBtn(r.secret)}</p>${codeField("Codes change every 30 seconds.")}`, { submit: "Turn on" });
+    <p class="small muted">${T("Can't scan it? Enter this key in the app:")} <span class="secret" style="word-break:break-all">${esc(r.secret.match(/.{1,4}/g).join(" "))}</span> ${copyBtn(r.secret)}</p>${codeField(T("Codes change every 30 seconds."))}`, { submit: T("Turn on") });
 };
 F.totpEnable = async (f, d) => { const r = await POST(TOTP + "/enable", d); S.me.authenticator = true; route(); showRecoveryCodes(r.recovery_codes); };
-A.totpCodes = () => formModal("New recovery codes", "totpCodes", `<p style="margin-top:0">Your old recovery codes will stop working.</p>${pwField}${codeField("From your authenticator app.")}`, { submit: "Create new codes" });
+A.totpCodes = () => formModal(T("New recovery codes"), "totpCodes", `<p style="margin-top:0">${T("Your old recovery codes will stop working.")}</p>${pwField}${codeField(T("From your authenticator app."))}`, { submit: T("Create new codes") });
 F.totpCodes = async (f, d) => showRecoveryCodes((await POST(TOTP + "/recovery-codes", d)).recovery_codes);
-A.totpOff = () => formModal("Turn off authenticator", "totpOff", `<p style="margin-top:0">You will sign in with only your password.</p>${pwField}${codeField("From your authenticator app, or a recovery code.")}`, { submit: "Turn off" });
-F.totpOff = async (f, d) => { await POST(TOTP + "/disable", d); S.me.authenticator = false; closeModal(); toast("Authenticator turned off"); route(); };
-A.totpReset = async el => { if (!confirm(`Turn off the authenticator for ${el.dataset.email}? They will sign in with only their password until they set it up again.`)) return; await DEL(`/api/users/${el.dataset.id}/authenticator`); toast("Authenticator reset"); route(); };
+A.totpOff = () => formModal(T("Turn off authenticator"), "totpOff", `<p style="margin-top:0">${T("You will sign in with only your password.")}</p>${pwField}${codeField(T("From your authenticator app, or a recovery code."))}`, { submit: T("Turn off") });
+F.totpOff = async (f, d) => { await POST(TOTP + "/disable", d); S.me.authenticator = false; closeModal(); toast(T("Authenticator turned off")); route(); };
+A.totpReset = async el => { if (!confirm(T("Turn off the authenticator for {0}? They will sign in with only their password until they set it up again.", el.dataset.email))) return; await DEL(`/api/users/${el.dataset.id}/authenticator`); toast(T("Authenticator reset")); route(); };
 F.newKey = async (f, d) => {
   const k = await POST("/api/apikeys", d);
-  modal(`<div class="modal-h"><h2>API key created</h2></div><div class="modal-b"><p style="margin-top:0">Copy this key now. You won't be able to see it again.</p><div class="secret" style="display:block;word-break:break-all;padding:10px 12px">${esc(k.key)}</div></div>
-  <div class="modal-f">${btn("Copy key", "copy", `data-v="${esc(k.key)}"`, "", "copy")}${btn("Done", "closeRoute", "", "primary")}</div>`);
+  modal(`<div class="modal-h"><h2>${T("API key created")}</h2></div><div class="modal-b"><p style="margin-top:0">${T("Copy this key now. You won't be able to see it again.")}</p><div class="secret" style="display:block;word-break:break-all;padding:10px 12px">${esc(k.key)}</div></div>
+  <div class="modal-f">${btn(T("Copy key"), "copy", `data-v="${esc(k.key)}"`, "", "copy")}${btn(T("Done"), "closeRoute", "", "primary")}</div>`);
 };
 A.closeRoute = () => { closeModal(); route(); };
-A.delKey = async el => { if (!confirm("Revoke this API key? Anything using it will stop working.")) return; await DEL("/api/apikeys/" + el.dataset.id); toast("API key revoked"); route(); };
+A.delKey = async el => { if (!confirm(T("Revoke this API key? Anything using it will stop working."))) return; await DEL("/api/apikeys/" + el.dataset.id); toast("API key revoked"); route(); };
 
 /* ---------- administration */
 async function pageAdmin(tab) {
-  const tabs = [["users", "Users", "users"], ["types", "Asset types", "puzzle"], ["integrations", "Integrations", "plug"], ["alerts", "Alerts", "mail"], ["access", "Sign-in and portal", "shield-check"], ["apikeys", "API keys", "key-square"], ["audit", "Audit log", "scroll-text"], ["backup", "Backup", "database"]];
+  const tabs = [["users", T("Users"), "users"], ["types", T("Asset types"), "puzzle"], ["integrations", T("Integrations"), "plug"], ["alerts", T("Alerts"), "mail"], ["access", T("Sign-in and portal"), "shield-check"], ["apikeys", T("API keys"), "key-square"], ["audit", T("Audit log"), "scroll-text"], ["backup", T("Backup"), "database"]];
   let body = "";
   if (tab === "users") {
     const users = await GET("/api/users");
-    body = `<div class="toolbar"><span class="muted small">Admins manage everything. Editors create and edit and can view passwords. Viewers have read-only access and cannot view passwords. Clients see only their own organization, in the client portal.</span>${btn("Add user", "userForm", "", "primary", "plus")}</div>` +
-      card("", `<table><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th>Authenticator</th><th>Last sign-in</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(u.role[0].toUpperCase() + u.role.slice(1))}${u.role === "client" ? `<div class="small muted">${esc((S.orgs.find(o => o.id === u.org_id) || { name: "No organization" }).name)}</div>` : ""}</td><td>${u.active ? '<span class="badge ok">Active</span>' : '<span class="badge bad">Disabled</span>'}</td><td>${u.authenticator ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>'}</td><td class="muted small">${u.last_login ? ago(u.last_login) : "Never"}</td><td class="num nowrap">${u.authenticator && u.id !== S.me.id ? btn("Reset authenticator", "totpReset", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}${u.sso ? btn("Unlink SSO", "ssoUnlink", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}<a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>Edit</a></td></tr>`).join("")}</table>`, { flush: true });
+    body = `<div class="toolbar"><span class="muted small">${T("Admins manage everything. Editors create and edit and can view passwords. Viewers have read-only access and cannot view passwords. Clients see only their own organization, in the client portal.")}</span>${btn(T("Add user"), "userForm", "", "primary", "plus")}</div>` +
+      card("", `<table><tr><th>${T("Name")}</th><th>${T("Email")}</th><th>${T("Role")}</th><th>${T("Status")}</th><th>${T("Authenticator")}</th><th>${T("Last sign-in")}</th><th></th></tr>${users.map(u => `<tr><td class="strong">${esc(u.name || "—")}</td><td>${esc(u.email)}</td><td>${esc(roleName(u.role))}${u.role === "client" ? `<div class="small muted">${esc((S.orgs.find(o => o.id === u.org_id) || { name: T("No organization") }).name)}</div>` : ""}</td><td>${u.active ? `<span class="badge ok">${T("Active")}</span>` : `<span class="badge bad">${T("Disabled")}</span>`}</td><td>${u.authenticator ? `<span class="badge ok">${T("On")}</span>` : `<span class="badge">${T("Off")}</span>`}</td><td class="muted small">${u.last_login ? ago(u.last_login) : T("Never")}</td><td class="num nowrap">${u.authenticator && u.id !== S.me.id ? btn(T("Reset authenticator"), "totpReset", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}${u.sso ? btn(T("Unlink SSO"), "ssoUnlink", `data-id="${u.id}" data-email="${esc(u.email)}"`, "sm") + " " : ""}<a class="btn sm" data-act="userForm" data-u='${esc(JSON.stringify(u))}'>${T("Edit")}</a></td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "types") {
-    body = `<div class="toolbar"><span class="muted small">Built-in types update with RhinoDocs. Add custom types for anything else, such as printers, cameras, Microsoft 365 tenants or OT devices.</span>${btn("Add custom type", "typeForm", "", "primary", "plus")}</div>` +
-      card("", `<table><tr><th>Type</th><th>Fields</th><th>Source</th><th></th></tr>${S.types.map(t => `<tr><td><span class="cell-ic">${ic(t.icon)}<b>${esc(t.name)}</b></span></td><td class="small">${t.fields.map(f => esc(f.label)).join(", ")}</td><td>${t.builtin ? '<span class="badge">Built-in</span>' : '<span class="badge ok">Custom</span>'}</td><td class="num nowrap">${t.builtin ? "" : btn("Edit", "typeForm", `data-id="${t.id}"`, "sm") + " " + btn("Delete", "delType", `data-id="${t.id}"`, "sm danger")}</td></tr>`).join("")}</table>`, { flush: true });
+    body = `<div class="toolbar"><span class="muted small">${T("Built-in types update with RhinoDocs. Add custom types for anything else, such as printers, cameras, Microsoft 365 tenants or OT devices.")}</span>${btn(T("Add custom type"), "typeForm", "", "primary", "plus")}</div>` +
+      card("", `<table><tr><th>${T("Type")}</th><th>${T("Fields")}</th><th>${T("Source")}</th><th></th></tr>${S.types.map(t => `<tr><td><span class="cell-ic">${ic(t.icon)}<b>${esc(t.name)}</b></span></td><td class="small">${t.fields.map(f => esc(f.label)).join(", ")}</td><td>${t.builtin ? `<span class="badge">${T("Built-in")}</span>` : `<span class="badge ok">${T("Custom")}</span>`}</td><td class="num nowrap">${t.builtin ? "" : btn(T("Edit"), "typeForm", `data-id="${t.id}"`, "sm") + " " + btn(T("Delete"), "delType", `data-id="${t.id}"`, "sm danger")}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "integrations") {
     const [st, cs] = await Promise.all([GET("/api/integrations"), GET("/api/connections")]);
     S.catalog = cs.catalog; S.connections = cs.connections;
     const box = (k, name, desc, env) => card(name, `<p class="muted" style="margin-top:0">${desc}</p>
-    ${st[k].configured ? `<div class="fields card" style="margin-bottom:14px"><div class="k">Endpoint</div><div class="mono">${esc(st[k].url)}</div><div class="k">Last sync</div><div>${st[k].last_ok ? ago(st[k].last_ok) : "Never"}${st[k].error ? ` <span class="badge bad">Failed</span> <span class="small">${esc(st[k].error)}</span>` : ""}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" id="co-${k}" checked> Create organizations that don't exist yet</label>${btn("Sync now", "sync", `data-k="${k}"`, "primary", "refresh-cw")}`
-      : `<p class="small">Add these to <code>.env</code> and run <code>docker compose up -d</code>:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px;margin:0">${env}</pre>`}<div id="sync-${k}" style="margin-top:12px"></div>`,
-      { actions: st[k].configured ? '<span class="badge ok">Connected</span>' : '<span class="badge">Not configured</span>' });
-    body = `<div class="toolbar"><span class="muted small">RhinoDocs only reads from these services. It never changes them.</span><span class="row">${btn("Import from Vaultwarden", "bwImport", "", "", "key-round")}${btn("Add integration", "connPick", "", "primary", "plus")}</span></div>` +
-      card("Connected services", connTable(cs.connections), { flush: true }) + `<div style="height:16px"></div><div class="grid g2">${box("snipeit", "Snipe-IT", "Imports hardware into Configurations. Each Snipe-IT company maps to an organization. Serial number, asset tag, model, status, warranty and purchase date stay in sync.", "SNIPEIT_URL=https://snipeit.example.com\nSNIPEIT_TOKEN=&lt;API token&gt;")}
-    ${box("tacticalrmm", "TacticalRMM", "Imports agents into Configurations. Each TacticalRMM client maps to an organization. Devices that already exist from Snipe-IT are matched by serial number or hostname and merged.", "TRMM_URL=https://api.example.com\nTRMM_API_KEY=&lt;API key&gt;")}</div>
-    ${st.snipeit.configured || st.tacticalrmm.configured ? `<div style="margin-top:16px">${card("Snipe-IT and TacticalRMM schedule", `<form data-form="envSync"><div class="formgrid"><div class="f"><label>Sync</label>${intervalSelect(st.schedule.interval)}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" name="create_orgs" ${st.schedule.create_orgs ? "checked" : ""}> Create organizations that don't exist yet</label><button class="btn primary">Save schedule</button></form>`)}</div>` : ""}
-    <div style="margin-top:16px">${card("REST API", `<p class="muted" style="margin-top:0">Everything in RhinoDocs is available over the API. Create a key under Account, then see the <a href="/api/docs" target="_blank" rel="noopener">API reference</a>. Example: register a laptop from a provisioning script.</p>
+    ${st[k].configured ? `<div class="fields card" style="margin-bottom:14px"><div class="k">${T("Endpoint")}</div><div class="mono">${esc(st[k].url)}</div><div class="k">${T("Last sync")}</div><div>${st[k].last_ok ? ago(st[k].last_ok) : T("Never")}${st[k].error ? ` <span class="badge bad">${T("Failed")}</span> <span class="small">${esc(TS(st[k].error))}</span>` : ""}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" id="co-${k}" checked> ${T("Create organizations that don't exist yet")}</label>${btn(T("Sync now"), "sync", `data-k="${k}"`, "primary", "refresh-cw")}`
+      : `<p class="small">${T("Add these to")} <code>.env</code> ${T("and run")} <code>docker compose up -d</code>:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px;margin:0">${env}</pre>`}<div id="sync-${k}" style="margin-top:12px"></div>`,
+      { actions: st[k].configured ? `<span class="badge ok">${T("Connected")}</span>` : `<span class="badge">${T("Not configured")}</span>` });
+    body = `<div class="toolbar"><span class="muted small">${T("RhinoDocs only reads from these services. It never changes them.")}</span><span class="row">${btn(T("Import from Vaultwarden"), "bwImport", "", "", "key-round")}${btn(T("Add integration"), "connPick", "", "primary", "plus")}</span></div>` +
+      card(T("Connected services"), connTable(cs.connections), { flush: true }) + `<div style="height:16px"></div><div class="grid g2">${box("snipeit", "Snipe-IT", T("Imports hardware into Configurations. Each Snipe-IT company maps to an organization. Serial number, asset tag, model, status, warranty and purchase date stay in sync."), "SNIPEIT_URL=https://snipeit.example.com\nSNIPEIT_TOKEN=&lt;API token&gt;")}
+    ${box("tacticalrmm", "TacticalRMM", T("Imports agents into Configurations. Each TacticalRMM client maps to an organization. Devices that already exist from Snipe-IT are matched by serial number or hostname and merged."), "TRMM_URL=https://api.example.com\nTRMM_API_KEY=&lt;API key&gt;")}</div>
+    ${st.snipeit.configured || st.tacticalrmm.configured ? `<div style="margin-top:16px">${card(T("Snipe-IT and TacticalRMM schedule"), `<form data-form="envSync"><div class="formgrid"><div class="f"><label>${T("Sync")}</label>${intervalSelect(st.schedule.interval)}</div></div><label class="check" style="margin-bottom:14px"><input type="checkbox" name="create_orgs" ${st.schedule.create_orgs ? "checked" : ""}> ${T("Create organizations that don't exist yet")}</label><button class="btn primary">${T("Save schedule")}</button></form>`)}</div>` : ""}
+    <div style="margin-top:16px">${card(T("REST API"), `<p class="muted" style="margin-top:0">${T("Everything in RhinoDocs is available over the API. Create a key under Account, then see the")} <a href="/api/docs" target="_blank" rel="noopener">${T("API reference")}</a>. ${T("Example: register a laptop from a provisioning script.")}</p>
     <pre class="secret" style="display:block;white-space:pre;overflow:auto;padding:12px;margin:0">$h = @{ "X-API-Key" = "rd_..." }
 $body = @{ org_id = 1; type = "configuration"; name = $env:COMPUTERNAME
   data = @{ kind = "Laptop"; hostname = $env:COMPUTERNAME
@@ -629,49 +654,49 @@ Invoke-RestMethod -Method Post -Uri "https://docs.example.com/api/records" -Head
   } else if (tab === "access") {
     body = await accessPage();
   } else if (tab === "apikeys") {
-    body = card("All API keys", keysTable(await GET("/api/apikeys")), { flush: true, meta: "Users create their own keys under Account" });
+    body = card(T("All API keys"), keysTable(await GET("/api/apikeys")), { flush: true, meta: T("Users create their own keys under Account") });
   } else if (tab === "audit") {
     const log = await GET("/api/audit?limit=500");
     const tone = a => ({ reveal: "warn", login_failed: "bad", sso_failed: "bad", share: "warn", sync_failed: "bad", code_failed: "bad", authenticator_off: "warn", authenticator_reset: "warn", delete: "bad", login: "ok" }[a] || "");
-    body = `<div class="toolbar"><input placeholder="Filter audit log" data-init="filter"><span class="muted small">Latest 500 events. Source IP comes from Cloudflare when proxied.</span></div>` +
-      card("", `<table class="filterable"><tr><th>Time</th><th>User</th><th>Event</th><th>Object</th><th>Detail</th><th>Source IP</th></tr>${log.map(a => `<tr class="click"><td class="muted small nowrap">${fmt(a.ts)}</td><td>${esc(a.user)}</td><td><span class="badge ${tone(a.action)}">${esc(a.action.replace("_", " "))}</span></td><td class="small">${esc(a.kind)}${a.obj_id ? " #" + a.obj_id : ""}</td><td>${esc(a.detail)}</td><td class="mono small">${esc(a.ip)}</td></tr>`).join("")}</table>`, { flush: true });
+    body = `<div class="toolbar"><input placeholder="${T("Filter audit log")}" data-init="filter"><span class="muted small">${T("Latest 500 events. Source IP comes from Cloudflare when proxied.")}</span></div>` +
+      card("", `<table class="filterable"><tr><th>${T("Time")}</th><th>${T("User")}</th><th>${T("Event")}</th><th>${T("Object")}</th><th>${T("Detail")}</th><th>${T("Source IP")}</th></tr>${log.map(a => `<tr class="click"><td class="muted small nowrap">${fmt(a.ts)}</td><td>${esc(a.user)}</td><td><span class="badge ${tone(a.action)}">${esc(T(a.action.replace("_", " ")))}</span></td><td class="small">${esc(T(a.kind))}${a.obj_id ? " #" + a.obj_id : ""}</td><td>${esc(a.detail)}</td><td class="mono small">${esc(a.ip)}</td></tr>`).join("")}</table>`, { flush: true });
   } else if (tab === "backup") {
-    body = `<div class="grid g2">${card("Export", `<p class="muted" style="margin-top:0">Downloads organizations, asset types, records, documents and relationships as JSON. Passwords and attached files are not included.</p>${lbtn("Download export", "/api/backup", "primary", "download", "download")}
-    <p class="small muted" style="margin-bottom:0">An export that includes decrypted passwords is available at <code>/api/backup?include_secrets=true</code>. Store that file as carefully as the passwords themselves.</p>`)}
-    ${card("Scheduled backups", `<p class="muted" style="margin-top:0">The database and attached files are stored in the <code>rhinodocs_data</code> volume. Run this nightly from cron and copy <code>/data/backups</code> offsite:</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px">docker compose exec -T rhinodocs python -m app.backup</pre><p class="small muted" style="margin-bottom:0">Keep the vault key (<code>RHINODOCS_SECRET_KEY</code>) separately. Passwords in a backup can't be decrypted without it.</p>`)}</div>`;
+    body = `<div class="grid g2">${card(T("Export"), `<p class="muted" style="margin-top:0">${T("Downloads organizations, asset types, records, documents and relationships as JSON. Passwords and attached files are not included.")}</p>${lbtn(T("Download export"), "/api/backup", "primary", "download", "download")}
+    <p class="small muted" style="margin-bottom:0">${T("An export that includes decrypted passwords is available at")} <code>/api/backup?include_secrets=true</code>. ${T("Store that file as carefully as the passwords themselves.")}</p>`)}
+    ${card(T("Scheduled backups"), `<p class="muted" style="margin-top:0">${T("The database and attached files are stored in the")} <code>rhinodocs_data</code> ${T("volume. Run this nightly from cron and copy")} <code>/data/backups</code> ${T("offsite:")}</p><pre class="secret" style="display:block;white-space:pre-wrap;padding:10px 12px">docker compose exec -T rhinodocs python -m app.backup</pre><p class="small muted" style="margin-bottom:0">${T("Keep the vault key")} (<code>RHINODOCS_SECRET_KEY</code>${T(") separately. Passwords in a backup can't be decrypted without it.")}</p>`)}</div>`;
   }
-  return pageHead({ title: "Administration", icon: "settings" }) + `<div class="tabs">${tabs.map(([k, l, i]) => `<a href="#/admin/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${l}</a>`).join("")}</div>${body}`;
+  return pageHead({ title: T("Administration"), icon: "settings" }) + `<div class="tabs">${tabs.map(([k, l, i]) => `<a href="#/admin/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${l}</a>`).join("")}</div>${body}`;
 }
 A.userForm = el => {
   const u = el.dataset.u ? JSON.parse(el.dataset.u) : { role: "editor", active: true };
-  formModal(u.id ? "Edit user" : "Add user", "saveUser", `<input type="hidden" name="id" value="${u.id || ""}">
-  <div class="formgrid"><div class="f"><label>Full name</label><input name="name" value="${esc(u.name)}"></div><div class="f"><label>Email</label><input name="email" type="email" required value="${esc(u.email)}" ${u.id ? "readonly" : ""}></div>
-  <div class="f"><label>Role</label><select name="role" id="user-role">${[["admin", "Admin"], ["editor", "Editor"], ["viewer", "Viewer"], ["client", "Client (portal only)"]].map(([v, l]) => `<option value="${v}" ${v === u.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-  <div class="f"><label>${u.id ? "New password" : "Password"}</label><input name="password" type="password" autocomplete="new-password" ${u.id ? 'placeholder="Leave blank to keep current"' : 'required minlength="10"'}></div>
-  <div class="f" id="user-org"><label>Organization they can see</label><select name="org_id"><option value="">Select…</option>${S.orgs.map(o => `<option value="${o.id}" ${o.id === u.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div></div>
-  <label class="check"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> Account active</label>`, { submit: u.id ? "Save changes" : "Add user" });
+  formModal(u.id ? T("Edit user") : T("Add user"), "saveUser", `<input type="hidden" name="id" value="${u.id || ""}">
+  <div class="formgrid"><div class="f"><label>${T("Full name")}</label><input name="name" value="${esc(u.name)}"></div><div class="f"><label>${T("Email")}</label><input name="email" type="email" required value="${esc(u.email)}" ${u.id ? "readonly" : ""}></div>
+  <div class="f"><label>${T("Role")}</label><select name="role" id="user-role">${[["admin", T("Admin")], ["editor", T("Editor")], ["viewer", T("Viewer")], ["client", T("Client (portal only)")]].map(([v, l]) => `<option value="${v}" ${v === u.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+  <div class="f"><label>${u.id ? T("New password") : T("Password")}</label><input name="password" type="password" autocomplete="new-password" ${u.id ? `placeholder="${T("Leave blank to keep current")}"` : 'required minlength="10"'}></div>
+  <div class="f" id="user-org"><label>${T("Organization they can see")}</label><select name="org_id"><option value="">${T("Select…")}</option>${S.orgs.map(o => `<option value="${o.id}" ${o.id === u.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div></div>
+  <label class="check"><input type="checkbox" name="active" ${u.active ? "checked" : ""}> ${T("Account active")}</label>`, { submit: u.id ? T("Save changes") : T("Add user") });
   INIT.userRole($("#user-role"));
 };
-F.saveUser = async (f, d) => { const id = d.id; delete d.id; if (!d.password) d.password = null; d.org_id = d.role === "client" ? +d.org_id : null; id ? await PUT("/api/users/" + id, d) : await POST("/api/users", d); closeModal(); toast(id ? "User updated" : "User added"); route(); };
+F.saveUser = async (f, d) => { const id = d.id; delete d.id; if (!d.password) d.password = null; d.org_id = d.role === "client" ? +d.org_id : null; id ? await PUT("/api/users/" + id, d) : await POST("/api/users", d); closeModal(); toast(id ? T("User updated") : T("User added")); route(); };
 A.sync = async el => {
-  const k = el.dataset.k, out = $("#sync-" + k); out.innerHTML = `<span class="muted small">Syncing…</span>`;
-  try { const r = await POST(`/api/integrations/${k}/sync`, { create_orgs: $("#co-" + k).checked }); out.innerHTML = `<span class="badge ok">${r.created} created, ${r.updated} updated, ${r.skipped} skipped</span>`; await refreshMeta(); renderNav(); }
+  const k = el.dataset.k, out = $("#sync-" + k); out.innerHTML = `<span class="muted small">${T("Syncing…")}</span>`;
+  try { const r = await POST(`/api/integrations/${k}/sync`, { create_orgs: $("#co-" + k).checked }); out.innerHTML = `<span class="badge ok">${T("{0} created, {1} updated, {2} skipped", r.created, r.updated, r.skipped)}</span>`; await refreshMeta(); renderNav(); }
   catch (e) { out.innerHTML = `<span class="badge bad">${esc(e.message)}</span>`; }
 };
 /* ---------- integrations */
-const INTERVALS = [[0, "Only when I choose Sync now"], [15, "Every 15 minutes"], [60, "Every hour"], [360, "Every 6 hours"], [1440, "Every day"]];
+const INTERVALS = [[0, T("Only when I choose Sync now")], [15, T("Every 15 minutes")], [60, T("Every hour")], [360, T("Every 6 hours")], [1440, T("Every day")]];
 const intervalSelect = v => `<select name="interval">${INTERVALS.map(([n, l]) => `<option value="${n}" ${n === v ? "selected" : ""}>${l}</option>`).join("")}</select>`;
 const STATE_TONE = { ok: "ok", warn: "warn", bad: "bad", off: "", "": "" };
 function connResult(c) {
-  if (c.running) return `<span class="badge">Syncing…</span>`;
-  if (c.last_error) return `<span class="badge bad">Failed</span> <span class="small">${esc(c.last_error)}</span>`;
-  if (!c.last_ok) return `<span class="muted small">${c.interval ? "Starts within a minute" : "Not run yet"}</span>`;
-  const r = c.last_result || {}, parts = [["created", "added"], ["updated", "updated"], ["matched", "unchanged"], ["tickets", "tickets"], ["skipped", "skipped"]].filter(([k]) => r[k]).map(([k, l]) => `${r[k]} ${l}`);
-  return `<span class="badge ok">OK</span> <span class="small">${ago(c.last_ok)}: ${parts.join(", ") || "nothing found"}</span>${(r.warnings || []).map(w => `<div class="small muted">${esc(w)}</div>`).join("")}`;
+  if (c.running) return `<span class="badge">${T("Syncing…")}</span>`;
+  if (c.last_error) return `<span class="badge bad">${T("Failed")}</span> <span class="small">${esc(TS(c.last_error))}</span>`;
+  if (!c.last_ok) return `<span class="muted small">${c.interval ? T("Starts within a minute") : T("Not run yet")}</span>`;
+  const r = c.last_result || {}, parts = [["created", "added"], ["updated", "updated"], ["matched", "unchanged"], ["tickets", "tickets"], ["skipped", "skipped"]].filter(([k]) => r[k]).map(([k, l]) => T("{0} " + l, r[k]));
+  return `<span class="badge ok">OK</span> <span class="small">${ago(c.last_ok)}: ${parts.join(", ") || T("nothing found")}</span>${(r.warnings || []).map(w => `<div class="small muted">${esc(TS(w))}</div>`).join("")}`;
 }
-const connTable = list => list.length ? `<table><tr><th>Name</th><th>Organization</th><th>Schedule</th><th>Last sync</th><th></th></tr>${list.map(c => `<tr><td class="strong">${esc(c.name)}${c.name !== c.service ? `<div class="small muted">${esc(c.service)}</div>` : ""}</td>
-  <td>${c.org_id ? esc((S.orgs.find(o => o.id === c.org_id) || {}).name) : '<span class="muted">Matched by name</span>'}</td><td class="small">${c.once ? "One time" : c.interval ? INTERVALS.find(i => i[0] === c.interval)?.[1] || `Every ${c.interval} minutes` : "Manual"}</td><td>${connResult(c)}</td>
-  <td class="num nowrap">${c.running ? "" : btn(c.once ? "Run import" : "Sync now", "connSync", `data-id="${c.id}"`, "sm") + " "}${btn("Edit", "connForm", `data-id="${c.id}"`, "sm")} ${btn("Remove", "connDel", `data-id="${c.id}" data-name="${esc(c.name)}"`, "sm danger")}</td></tr>`).join("")}</table>` : empty("No services connected yet.", "plug");
+const connTable = list => list.length ? `<table><tr><th>${T("Name")}</th><th>${T("Organization")}</th><th>${T("Schedule")}</th><th>${T("Last sync")}</th><th></th></tr>${list.map(c => `<tr><td class="strong">${esc(c.name)}${c.name !== c.service ? `<div class="small muted">${esc(c.service)}</div>` : ""}</td>
+  <td>${c.org_id ? esc((S.orgs.find(o => o.id === c.org_id) || {}).name) : `<span class="muted">${T("Matched by name")}</span>`}</td><td class="small">${c.once ? T("One time") : c.interval ? INTERVALS.find(i => i[0] === c.interval)?.[1] || T("Every {0} minutes", c.interval) : T("Manual")}</td><td>${connResult(c)}</td>
+  <td class="num nowrap">${c.running ? "" : btn(c.once ? T("Run import") : T("Sync now"), "connSync", `data-id="${c.id}"`, "sm") + " "}${btn(T("Edit"), "connForm", `data-id="${c.id}"`, "sm")} ${btn(T("Remove"), "connDel", `data-id="${c.id}" data-name="${esc(c.name)}"`, "sm danger")}</td></tr>`).join("")}</table>` : empty(T("No services connected yet."), "plug");
 let pollTimer;
 function pollRunning() {
   clearTimeout(pollTimer);
@@ -680,78 +705,78 @@ function pollRunning() {
 A.connPick = () => {
   const groups = {};
   Object.entries(S.catalog).forEach(([k, v]) => (groups[v.group] = groups[v.group] || []).push([k, v]));
-  modal(`<div class="modal-h"><h2>Add integration</h2><a class="btn ghost icon" data-act="close" title="Close">${ic("x")}</a></div><div class="modal-b">${Object.entries(groups).map(([g, list]) => `<h3 style="margin:14px 0 8px;font-size:13px">${esc(g)}</h3><table>${list.map(([k, v]) => `<tr class="click" data-act="connForm" data-kind="${k}"><td class="strong nowrap" style="width:160px">${esc(v.name)}</td><td class="small">${esc(v.desc)}</td></tr>`).join("")}</table>`).join("")}
-    <h3 style="margin:14px 0 8px;font-size:13px">AnyViewer</h3><p class="small muted" style="margin:0">AnyViewer doesn't offer a way to connect. Type a device's AnyViewer ID into its configuration to get a copy button there.</p></div>`, true);
+  modal(`<div class="modal-h"><h2>${T("Add integration")}</h2><a class="btn ghost icon" data-act="close" title="${T("Close")}">${ic("x")}</a></div><div class="modal-b">${Object.entries(groups).map(([g, list]) => `<h3 style="margin:14px 0 8px;font-size:13px">${esc(TS(g))}</h3><table>${list.map(([k, v]) => `<tr class="click" data-act="connForm" data-kind="${k}"><td class="strong nowrap" style="width:160px">${esc(v.name)}</td><td class="small">${esc(TS(v.desc))}</td></tr>`).join("")}</table>`).join("")}
+    <h3 style="margin:14px 0 8px;font-size:13px">AnyViewer</h3><p class="small muted" style="margin:0">${T("AnyViewer doesn't offer a way to connect. Type a device's AnyViewer ID into its configuration to get a copy button there.")}</p></div>`, true);
 };
 A.connForm = el => {
   const c = el.dataset.id ? S.connections.find(x => x.id === +el.dataset.id) : null, kind = c ? c.kind : el.dataset.kind, v = S.catalog[kind], s = c ? c.settings : {};
-  const input = f => `<div class="f"><label>${esc(f.label)}</label>${f.options.length ? `<select name="s.${f.key}">${f.options.map(o => `<option ${o === s[f.key] ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
-    : `<input name="s.${f.key}" ${f.secret ? `type="password" autocomplete="new-password"` : `value="${esc(s[f.key])}" spellcheck="false"`} ${c && f.secret ? 'placeholder="Saved. Leave blank to keep it"' : `required placeholder="${esc(f.placeholder)}"`}>`}</div>`;
-  formModal(c ? `Edit ${esc(c.name)}` : `Connect ${esc(v.name)}`, "saveConn", `<input type="hidden" name="id" value="${c ? c.id : ""}"><input type="hidden" name="kind" value="${kind}">
-    <p style="margin-top:0">${esc(v.desc)}</p><p class="small muted">${esc(v.help)}</p>
-    <div class="formgrid"><div class="f"><label>Name</label><input name="name" required value="${esc(c ? c.name : v.name)}"></div>
-    <div class="f"><label>Organization</label><select name="org_id"><option value="">${v.by_name ? "Match by name in " + esc(v.name) : v.create ? "Choose an organization" : "Any (match devices by name or IP)"}</option>${S.orgs.map(o => `<option value="${o.id}" ${c && c.org_id === o.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
-    ${v.fields.map(input).join("")}${v.once ? "" : `<div class="f"><label>Sync</label>${intervalSelect(c ? c.interval : v.interval)}</div>`}</div>
-    ${v.group === "Cloud and tickets" && kind === "zammad" ? "" : `<label class="check"><input type="checkbox" name="create_items" ${(c ? c.create_items : v.create) ? "checked" : ""}> Add items that aren't in RhinoDocs yet</label>`}
-    ${v.by_name ? `<label class="check"><input type="checkbox" name="create_orgs" ${(c ? c.create_orgs : v.once) ? "checked" : ""}> Create organizations that don't exist yet</label>` : ""}
-    ${v.self_hosted ? `<label class="check"><input type="checkbox" name="s.verify_tls" ${s.verify_tls === false ? "" : "checked"}> Check the server's certificate (turn off only for self-signed certificates)</label>` : ""}`, { wide: true, submit: c ? "Save changes" : v.once ? "Save and run import" : "Connect" });
+  const input = f => `<div class="f"><label>${esc(TS(f.label))}</label>${f.options.length ? `<select name="s.${f.key}">${f.options.map(o => `<option ${o === s[f.key] ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+    : `<input name="s.${f.key}" ${f.secret ? `type="password" autocomplete="new-password"` : `value="${esc(s[f.key])}" spellcheck="false"`} ${c && f.secret ? `placeholder="${T("Saved. Leave blank to keep it")}"` : `required placeholder="${esc(f.placeholder)}"`}>`}</div>`;
+  formModal(c ? T("Edit {0}", esc(c.name)) : T("Connect {0}", esc(v.name)), "saveConn", `<input type="hidden" name="id" value="${c ? c.id : ""}"><input type="hidden" name="kind" value="${kind}">
+    <p style="margin-top:0">${esc(TS(v.desc))}</p><p class="small muted">${esc(TS(v.help))}</p>
+    <div class="formgrid"><div class="f"><label>${T("Name")}</label><input name="name" required value="${esc(c ? c.name : v.name)}"></div>
+    <div class="f"><label>${T("Organization")}</label><select name="org_id"><option value="">${v.by_name ? T("Match by name in {0}", esc(v.name)) : v.create ? T("Choose an organization") : T("Any (match devices by name or IP)")}</option>${S.orgs.map(o => `<option value="${o.id}" ${c && c.org_id === o.id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
+    ${v.fields.map(input).join("")}${v.once ? "" : `<div class="f"><label>${T("Sync")}</label>${intervalSelect(c ? c.interval : v.interval)}</div>`}</div>
+    ${v.group === "Cloud and tickets" && kind === "zammad" ? "" : `<label class="check"><input type="checkbox" name="create_items" ${(c ? c.create_items : v.create) ? "checked" : ""}> ${T("Add items that aren't in RhinoDocs yet")}</label>`}
+    ${v.by_name ? `<label class="check"><input type="checkbox" name="create_orgs" ${(c ? c.create_orgs : v.once) ? "checked" : ""}> ${T("Create organizations that don't exist yet")}</label>` : ""}
+    ${v.self_hosted ? `<label class="check"><input type="checkbox" name="s.verify_tls" ${s.verify_tls === false ? "" : "checked"}> ${T("Check the server's certificate (turn off only for self-signed certificates)")}</label>` : ""}`, { wide: true, submit: c ? T("Save changes") : v.once ? T("Save and run import") : T("Connect") });
 };
 F.saveConn = async (f, d) => {
   const body = { kind: d.kind, name: d.name, org_id: +d.org_id || null, interval: +d.interval || 0, create_orgs: !!d.create_orgs, create_items: !!d.create_items, settings: {} };
   Object.keys(d).filter(k => k.startsWith("s.")).forEach(k => body.settings[k.slice(2)] = d[k]);
   const r = d.id ? await PUT("/api/connections/" + d.id, body) : await POST("/api/connections", body);
-  await POST(`/api/connections/${r.id}/sync`); closeModal(); toast(d.id ? "Saved. Syncing now" : "Connected. Syncing now"); route();
+  await POST(`/api/connections/${r.id}/sync`); closeModal(); toast(d.id ? T("Saved. Syncing now") : T("Connected. Syncing now")); route();
 };
 A.connSync = async el => { await POST(`/api/connections/${el.dataset.id}/sync`); route(); };
-A.connDel = async el => { if (!confirm(`Remove ${el.dataset.name}? Everything it added stays in RhinoDocs.`)) return; await DEL("/api/connections/" + el.dataset.id); toast("Integration removed"); route(); };
-F.envSync = async (f, d) => { await PUT("/api/integrations/schedule", { interval: +d.interval, create_orgs: d.create_orgs }); toast("Schedule saved"); };
-A.bwImport = () => formModal("Import from Vaultwarden", "bwImport", `<p style="margin-top:0">In Vaultwarden or Bitwarden, open Tools, then Export vault, and choose the plain <b>.json</b> format. That file holds readable passwords, so delete it when you're done.</p>
-  <div class="f"><label>Export file</label><input type="file" id="bwfile" accept=".json,application/json" required></div>
-  <div class="f"><label>Organization</label><select name="org_id" required><option value="">Choose an organization</option>${S.orgs.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select><div class="hint">Collections or folders named after another organization go there instead. Admins and editors can view imported passwords.</div></div>`, { submit: "Import" });
+A.connDel = async el => { if (!confirm(T("Remove {0}? Everything it added stays in RhinoDocs.", el.dataset.name))) return; await DEL("/api/connections/" + el.dataset.id); toast(T("Integration removed")); route(); };
+F.envSync = async (f, d) => { await PUT("/api/integrations/schedule", { interval: +d.interval, create_orgs: d.create_orgs }); toast(T("Schedule saved")); };
+A.bwImport = () => formModal(T("Import from Vaultwarden"), "bwImport", `<p style="margin-top:0">${T("In Vaultwarden or Bitwarden, open Tools, then Export vault, and choose the plain")} <b>.json</b> ${T("format. That file holds readable passwords, so delete it when you're done.")}</p>
+  <div class="f"><label>${T("Export file")}</label><input type="file" id="bwfile" accept=".json,application/json" required></div>
+  <div class="f"><label>${T("Organization")}</label><select name="org_id" required><option value="">${T("Choose an organization")}</option>${S.orgs.map(o => `<option value="${o.id}">${esc(o.name)}</option>`).join("")}</select><div class="hint">${T("Collections or folders named after another organization go there instead. Admins and editors can view imported passwords.")}</div></div>`, { submit: T("Import") });
 F.bwImport = async (f, d) => {
-  let data; try { data = JSON.parse(await $("#bwfile").files[0].text()); } catch { throw new Error("That file isn't a JSON export."); }
-  const r = await POST("/api/import/bitwarden", { org_id: +d.org_id, data }); closeModal(); toast(`${r.created} passwords imported, ${r.skipped} already here`); (r.warnings || []).forEach(w => toast(w)); route();
+  let data; try { data = JSON.parse(await $("#bwfile").files[0].text()); } catch { throw new Error(T("That file isn't a JSON export.")); }
+  const r = await POST("/api/import/bitwarden", { org_id: +d.org_id, data }); closeModal(); toast(T("{0} passwords imported, {1} already here", r.created, r.skipped)); (r.warnings || []).forEach(w => toast(TS(w))); route();
 };
 
 /* ---------- alerts */
 function alertsPage(a) {
   const saved = k => a.saved.includes(k), check = (k, l) => `<label class="check"><input type="checkbox" name="${k}" ${a[k] ? "checked" : ""}> ${l}</label>`;
-  const secret = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" type="password" autocomplete="new-password" placeholder="${saved(k) ? "Saved. Leave blank to keep it" : ph}">${saved(k) ? `<label class="check small"><input type="checkbox" data-clear="${k}"> Remove the saved one</label>` : ""}</div>`;
+  const secret = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" type="password" autocomplete="new-password" placeholder="${saved(k) ? T("Saved. Leave blank to keep it") : ph}">${saved(k) ? `<label class="check small"><input type="checkbox" data-clear="${k}"> ${T("Remove the saved one")}</label>` : ""}</div>`;
   const tz = a.last_sent || a.enabled || a.timezone !== "UTC" ? a.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  return `<form data-form="alerts"><div class="grid g2">${card("What to send", `${check("enabled", "<b>Send alerts</b>")}<p class="small muted">Sent once a day when something new needs attention. Each item is announced at first notice, then 14, 7 and 1 day before, and when it expires.</p>
-    ${check("expirations", "Warranties, domains, certificates, licenses and contracts")}${check("rotations", "Passwords due for rotation")}${check("backups", "Failed or old backups from Veeam and Datto")}${check("sync_failures", "Integrations that stop syncing")}${check("checklists", "Overdue onboarding and offboarding tasks")}${check("weekly", "Also send the full list every Monday")}
-    <div class="formgrid" style="margin-top:14px"><div class="f"><label>First notice (days before)</label><input name="days" type="number" min="1" max="365" required value="${a.days}"></div>
-    <div class="f"><label>Time</label><select name="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h === a.hour ? "selected" : ""}>${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}</option>`).join("")}</select></div>
-    <div class="f"><label>Time zone</label><input name="timezone" required value="${esc(tz)}" placeholder="America/New_York"></div><div class="f"><label>Address of RhinoDocs</label><input name="app_url" value="${esc(a.app_url || location.origin)}"></div></div>`, { meta: a.last_sent ? `Last sent ${ago(a.last_sent)}` : "" })}
-    <div>${card("Email", `<div class="formgrid"><div class="f"><label>Send to</label><input name="email_to" value="${esc(a.email_to)}" placeholder="it@example.com, lead@example.com"></div><div class="f"><label>Send from</label><input name="email_from" value="${esc(a.email_from)}" placeholder="docs@example.com"></div>
-    <div class="f"><label>Mail server</label><input name="smtp_host" value="${esc(a.smtp_host)}" placeholder="smtp.example.com"></div><div class="f"><label>Port</label><input name="smtp_port" type="number" required value="${a.smtp_port}"></div>
-    <div class="f"><label>Security</label><select name="smtp_security">${[["starttls", "STARTTLS (587)"], ["ssl", "SSL/TLS (465)"], ["none", "None"]].map(([v, l]) => `<option value="${v}" ${v === a.smtp_security ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="f"><label>User name</label><input name="smtp_user" autocomplete="off" value="${esc(a.smtp_user)}"></div>${secret("smtp_password", "Password", "")}</div>`)}<div style="height:16px"></div>
-    ${card("Teams and Slack", `${secret("teams_url", "Teams webhook", "https://…")}<p class="small muted" style="margin-top:-6px">In Teams, open the channel's Workflows and add the one that posts when a webhook request is received.</p>${secret("slack_url", "Slack webhook", "https://hooks.slack.com/…")}`)}</div></div>
-    ${Object.entries(a.errors).map(([k, v]) => `<p><span class="badge bad">${esc(k)} failed</span> ${esc(v)}</p>`).join("")}
-    <div class="row" style="margin-top:16px"><button class="btn primary">Save alerts</button>${btn("Send test message", "alertTest", "", "", "mail")}</div><div id="alert-test" style="margin-top:12px"></div></form>`;
+  return `<form data-form="alerts"><div class="grid g2">${card(T("What to send"), `${check("enabled", `<b>${T("Send alerts")}</b>`)}<p class="small muted">${T("Sent once a day when something new needs attention. Each item is announced at first notice, then 14, 7 and 1 day before, and when it expires.")}</p>
+    ${check("expirations", T("Warranties, domains, certificates, licenses and contracts"))}${check("rotations", T("Passwords due for rotation"))}${check("backups", T("Failed or old backups from Veeam and Datto"))}${check("sync_failures", T("Integrations that stop syncing"))}${check("checklists", T("Overdue onboarding and offboarding tasks"))}${check("weekly", T("Also send the full list every Monday"))}
+    <div class="formgrid" style="margin-top:14px"><div class="f"><label>${T("First notice (days before)")}</label><input name="days" type="number" min="1" max="365" required value="${a.days}"></div>
+    <div class="f"><label>${T("Time")}</label><select name="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h === a.hour ? "selected" : ""}>${LANG ? `${h}:00` : `${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}`}</option>`).join("")}</select></div>
+    <div class="f"><label>${T("Time zone")}</label><input name="timezone" required value="${esc(tz)}" placeholder="${T("America/New_York")}"></div><div class="f"><label>${T("Address of RhinoDocs")}</label><input name="app_url" value="${esc(a.app_url || location.origin)}"></div></div>`, { meta: a.last_sent ? `${T("Last sent")} ${ago(a.last_sent)}` : "" })}
+    <div>${card(T("Email"), `<div class="formgrid"><div class="f"><label>${T("Send to")}</label><input name="email_to" value="${esc(a.email_to)}" placeholder="${T("it@example.com, lead@example.com")}"></div><div class="f"><label>${T("Send from")}</label><input name="email_from" value="${esc(a.email_from)}" placeholder="docs@example.com"></div>
+    <div class="f"><label>${T("Mail server")}</label><input name="smtp_host" value="${esc(a.smtp_host)}" placeholder="smtp.example.com"></div><div class="f"><label>${T("Port")}</label><input name="smtp_port" type="number" required value="${a.smtp_port}"></div>
+    <div class="f"><label>${T("Security")}</label><select name="smtp_security">${[["starttls", "STARTTLS (587)"], ["ssl", "SSL/TLS (465)"], ["none", T("None")]].map(([v, l]) => `<option value="${v}" ${v === a.smtp_security ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="f"><label>${T("User name")}</label><input name="smtp_user" autocomplete="off" value="${esc(a.smtp_user)}"></div>${secret("smtp_password", T("Password"), "")}</div>`)}<div style="height:16px"></div>
+    ${card(T("Teams and Slack"), `${secret("teams_url", T("Teams webhook"), "https://…")}<p class="small muted" style="margin-top:-6px">${T("In Teams, open the channel's Workflows and add the one that posts when a webhook request is received.")}</p>${secret("slack_url", T("Slack webhook"), "https://hooks.slack.com/…")}`)}</div></div>
+    ${Object.entries(a.errors).map(([k, v]) => `<p><span class="badge bad">${esc(T(k))}: ${T("failed")}</span> ${esc(TS(v))}</p>`).join("")}
+    <div class="row" style="margin-top:16px"><button class="btn primary">${T("Save alerts")}</button>${btn(T("Send test message"), "alertTest", "", "", "mail")}</div><div id="alert-test" style="margin-top:12px"></div></form>`;
 }
-F.alerts = async (f, d) => { d.hour = +d.hour; d.clear = [...f.querySelectorAll("[data-clear]:checked")].map(x => x.dataset.clear); await PUT("/api/alerts", d); toast("Alerts saved"); route(); };
+F.alerts = async (f, d) => { d.hour = +d.hour; d.clear = [...f.querySelectorAll("[data-clear]:checked")].map(x => x.dataset.clear); await PUT("/api/alerts", d); toast(T("Alerts saved")); route(); };
 A.alertTest = async () => {
-  const out = $("#alert-test"); out.innerHTML = `<span class="muted small">Sending with the saved settings…</span>`;
-  try { out.innerHTML = Object.entries(await POST("/api/alerts/test")).map(([k, e]) => `<p>${e ? `<span class="badge bad">${esc(k)} failed</span> ${esc(e)}` : `<span class="badge ok">${esc(k)} sent</span>`}</p>`).join(""); }
+  const out = $("#alert-test"); out.innerHTML = `<span class="muted small">${T("Sending with the saved settings…")}</span>`;
+  try { out.innerHTML = Object.entries(await POST("/api/alerts/test")).map(([k, e]) => `<p>${e ? `<span class="badge bad">${esc(T(k))}: ${T("failed")}</span> ${esc(TS(e))}` : `<span class="badge ok">${esc(T(k))}: ${T("sent")}</span>`}</p>`).join(""); }
   catch (e) { out.innerHTML = `<span class="badge bad">${esc(e.message)}</span>`; }
 };
 
-const FTYPES = [["text", "Text"], ["textarea", "Long text"], ["number", "Number"], ["date", "Date"], ["bool", "Yes / No"], ["select", "Dropdown"], ["url", "URL"], ["ip", "IP address"], ["email", "Email"], ["phone", "Phone"], ["ref", "Link to asset"]];
+const FTYPES = [["text", T("Text")], ["textarea", T("Long text")], ["number", T("Number")], ["date", T("Date")], ["bool", T("Yes / No")], ["select", T("Dropdown")], ["url", "URL"], ["ip", T("IP address")], ["email", T("Email")], ["phone", T("Phone")], ["ref", T("Link to asset")]];
 function fieldRow(f = { type: "text" }) {
-  return `<tr class="frow"><td><input class="fl" value="${esc(f.label)}" placeholder="Field label"></td><td><select class="ft">${FTYPES.map(([v, l]) => `<option value="${v}" ${v === f.type ? "selected" : ""}>${l}</option>`).join("")}</select></td>
-  <td><input class="fo" value="${esc((f.options || []).join(", "))}" placeholder="Dropdown options"></td><td><select class="fr"><option value="">—</option>${S.types.map(t => `<option value="${t.slug}" ${t.slug === f.ref ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></td>
-  <td style="text-align:center"><input type="checkbox" class="freq" ${f.required ? "checked" : ""}></td><td style="text-align:center"><input type="checkbox" class="fexp" ${f.expiry ? "checked" : ""}></td><td style="text-align:center"><input type="checkbox" class="flist" ${f.list ? "checked" : ""}></td><td><a class="icon-link" data-act="rmField" title="Remove field">${ic("x", "sm")}</a></td></tr>`;
+  return `<tr class="frow"><td><input class="fl" value="${esc(f.label)}" placeholder="${T("Field label")}"></td><td><select class="ft">${FTYPES.map(([v, l]) => `<option value="${v}" ${v === f.type ? "selected" : ""}>${l}</option>`).join("")}</select></td>
+  <td><input class="fo" value="${esc((f.options || []).join(", "))}" placeholder="${T("Dropdown options")}"></td><td><select class="fr"><option value="">—</option>${S.types.map(t => `<option value="${t.slug}" ${t.slug === f.ref ? "selected" : ""}>${esc(t.name)}</option>`).join("")}</select></td>
+  <td style="text-align:center"><input type="checkbox" class="freq" ${f.required ? "checked" : ""}></td><td style="text-align:center"><input type="checkbox" class="fexp" ${f.expiry ? "checked" : ""}></td><td style="text-align:center"><input type="checkbox" class="flist" ${f.list ? "checked" : ""}></td><td><a class="icon-link" data-act="rmField" title="${T("Remove field")}">${ic("x", "sm")}</a></td></tr>`;
 }
 A.typeForm = el => {
-  const t = el.dataset.id ? S.types.find(x => x.id === +el.dataset.id) : { name: "", icon: "box", fields: [{ label: "Notes", type: "textarea" }], sort: 100 };
+  const t = el.dataset.id ? S.types.find(x => x.id === +el.dataset.id) : { name: "", icon: "box", fields: [{ label: T("Notes"), type: "textarea" }], sort: 100 };
   const cur = ICONS.has(t.icon) ? t.icon : "box";
-  formModal(t.id ? "Edit asset type" : "New asset type", "saveType", `<input type="hidden" name="id" value="${t.id || ""}">
-  <div class="f"><label>Name</label><input name="name" required value="${esc(t.name)}" placeholder="Plural, e.g. Printers"></div>
-  <div class="f"><label>Icon</label><div class="row">${TYPE_ICONS.map(n => `<label class="btn icon ${n === cur ? "primary" : ""}" title="${n}" style="margin:0"><input type="radio" name="icon" value="${n}" ${n === cur ? "checked" : ""} hidden data-init="iconpick">${ic(n)}</label>`).join("")}</div></div>
-  <label>Fields</label><table class="ftable"><tr><th>Label</th><th>Type</th><th>Options</th><th>Links to</th><th>Required</th><th>Expiry</th><th>Column</th><th></th></tr><tbody id="frows">${t.fields.map(fieldRow).join("")}</tbody></table>
-  <p>${btn("Add field", "addField", "", "sm", "plus")}</p><div class="hint">Expiry dates appear in renewals and the health score. Column shows the field in list views.</div>`, { wide: true, submit: t.id ? "Save changes" : "Create type" });
+  formModal(t.id ? T("Edit asset type") : T("New asset type"), "saveType", `<input type="hidden" name="id" value="${t.id || ""}">
+  <div class="f"><label>${T("Name")}</label><input name="name" required value="${esc(t.name)}" placeholder="${T("Plural, e.g. Printers")}"></div>
+  <div class="f"><label>${T("Icon")}</label><div class="row">${TYPE_ICONS.map(n => `<label class="btn icon ${n === cur ? "primary" : ""}" title="${n}" style="margin:0"><input type="radio" name="icon" value="${n}" ${n === cur ? "checked" : ""} hidden data-init="iconpick">${ic(n)}</label>`).join("")}</div></div>
+  <label>${T("Fields")}</label><table class="ftable"><tr><th>${T("Label")}</th><th>${T("Type")}</th><th>${T("Options")}</th><th>${T("Links to")}</th><th>${T("Required")}</th><th>${T("Expiry")}</th><th>${T("Column")}</th><th></th></tr><tbody id="frows">${t.fields.map(fieldRow).join("")}</tbody></table>
+  <p>${btn(T("Add field"), "addField", "", "sm", "plus")}</p><div class="hint">${T("Expiry dates appear in renewals and the health score. Column shows the field in list views.")}</div>`, { wide: true, submit: t.id ? T("Save changes") : T("Create type") });
   document.querySelectorAll("input[name=icon]").forEach(r => r.addEventListener("change", () => document.querySelectorAll("input[name=icon]").forEach(x => x.parentElement.classList.toggle("primary", x.checked))));
 };
 A.addField = () => $("#frows").insertAdjacentHTML("beforeend", fieldRow());
@@ -760,9 +785,9 @@ F.saveType = async (f, d) => {
   const fields = [...f.querySelectorAll(".frow")].map(r => ({ label: $(".fl", r).value.trim(), type: $(".ft", r).value, options: $(".fo", r).value.split(",").map(x => x.trim()).filter(Boolean), ref: $(".fr", r).value, required: $(".freq", r).checked, expiry: $(".fexp", r).checked, list: $(".flist", r).checked })).filter(x => x.label);
   const body = { name: d.name, icon: d.icon || "box", fields, sort: 100 };
   d.id ? await PUT("/api/types/" + d.id, body) : await POST("/api/types", body);
-  closeModal(); await refreshMeta(); renderNav(); toast("Asset type saved"); route();
+  closeModal(); await refreshMeta(); renderNav(); toast(T("Asset type saved")); route();
 };
-A.delType = async el => { if (!confirm("Delete this asset type?")) return; await DEL("/api/types/" + el.dataset.id); await refreshMeta(); renderNav(); toast("Asset type deleted"); route(); };
+A.delType = async el => { if (!confirm(T("Delete this asset type?"))) return; await DEL("/api/types/" + el.dataset.id); await refreshMeta(); renderNav(); toast(T("Asset type deleted")); route(); };
 
 /* ---------- files */
 const fileSize = n => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1048576).toFixed(1)} MB`;
@@ -771,81 +796,81 @@ const thumbs = (files, href) => files.some(isImg) ? `<div class="thumbs">${files
 const fileHref = f => "/api/files/" + f.id;
 function fileRows(files, withParent) {
   const share = !withParent || withParent === "org";
-  return `<table class="files">${files.map(f => `<tr><td style="word-break:break-word"><a href="${fileHref(f)}" target="_blank" rel="noopener"><b>${esc(f.name)}</b></a><div class="small muted">${fileSize(f.size)} · ${fmtD(f.created)} by ${esc(f.created_by.split("@")[0])}${withParent && f.parent ? ` · on <a href="${hrefFor(f.parent.kind, f.parent.id)}">${esc(f.parent.label)}</a>` : ""}</div></td>
-  <td class="num nowrap">${f.shared ? '<span class="badge ok">Shared</span> ' : ""}${canEdit() ? (share ? `<a class="icon-link" data-act="shareFile" data-id="${f.id}" data-on="${f.shared ? "" : 1}" title="${f.shared ? "Hide from the client portal" : "Show in the client portal"}">${ic(f.shared ? "eye-off" : "eye", "sm")}</a>` : "") + `<a class="icon-link" data-act="delFile" data-id="${f.id}" data-name="${esc(f.name)}" title="Delete">${ic("trash-2", "sm")}</a>` : ""}</td></tr>`).join("")}</table>`;
+  return `<table class="files">${files.map(f => `<tr><td style="word-break:break-word"><a href="${fileHref(f)}" target="_blank" rel="noopener"><b>${esc(f.name)}</b></a><div class="small muted">${fileSize(f.size)} · ${fmtD(f.created)} ${T("by")} ${esc(f.created_by.split("@")[0])}${withParent && f.parent ? ` · ${T("on")} <a href="${hrefFor(f.parent.kind, f.parent.id)}">${esc(f.parent.label)}</a>` : ""}</div></td>
+  <td class="num nowrap">${f.shared ? `<span class="badge ok">${T("Shared")}</span> ` : ""}${canEdit() ? (share ? `<a class="icon-link" data-act="shareFile" data-id="${f.id}" data-on="${f.shared ? "" : 1}" title="${f.shared ? T("Hide from the client portal") : T("Show in the client portal")}">${ic(f.shared ? "eye-off" : "eye", "sm")}</a>` : "") + `<a class="icon-link" data-act="delFile" data-id="${f.id}" data-name="${esc(f.name)}" title="${T("Delete")}">${ic("trash-2", "sm")}</a>` : ""}</td></tr>`).join("")}</table>`;
 }
-const uploadBtn = (kind, id, cls = "sm") => canEdit() ? btn("Add files", "pickFiles", "", cls, "plus") + `<input type="file" multiple hidden data-upload data-kind="${kind}" data-id="${id}">` : "";
+const uploadBtn = (kind, id, cls = "sm") => canEdit() ? btn(T("Add files"), "pickFiles", "", cls, "plus") + `<input type="file" multiple hidden data-upload data-kind="${kind}" data-id="${id}">` : "";
 async function filesCard(kind, id, canShare = true) {
   const files = await GET(`/api/files?kind=${kind}&obj_id=${id}`);
-  return card("Files", files.length ? thumbs(files, fileHref) + fileRows(files, canShare ? "" : "kb") : empty("No files. Add diagrams, PDFs or photos.", "folder"), { flush: true, actions: uploadBtn(kind, id) }) + '<div style="height:16px"></div>';
+  return card(T("Files"), files.length ? thumbs(files, fileHref) + fileRows(files, canShare ? "" : "kb") : empty(T("No files. Add diagrams, PDFs or photos."), "folder"), { flush: true, actions: uploadBtn(kind, id) }) + '<div style="height:16px"></div>';
 }
 async function orgFiles(id) {
   const files = await GET(`/api/orgs/${id}/files`);
-  return `<div class="toolbar"><span class="muted small">Includes files on this organization's assets and documents. Clients see only files marked Shared.</span><span>${uploadBtn("org", id, "primary")}</span></div>` +
-    card("", files.length ? thumbs(files, fileHref) + fileRows(files, "org") : empty("No files yet. Add diagrams, PDFs or photos of racks.", "folder"), { flush: true });
+  return `<div class="toolbar"><span class="muted small">${T("Includes files on this organization's assets and documents. Clients see only files marked Shared.")}</span><span>${uploadBtn("org", id, "primary")}</span></div>` +
+    card("", files.length ? thumbs(files, fileHref) + fileRows(files, "org") : empty(T("No files yet. Add diagrams, PDFs or photos of racks."), "folder"), { flush: true });
 }
 A.pickFiles = el => el.nextElementSibling.click();
 document.addEventListener("change", e => { if (e.target.matches("[data-upload]")) safe(() => uploadFiles(e.target)); });
 async function uploadFiles(el) {
   const { kind, id } = el.dataset, files = [...el.files]; let done = 0;
   for (const f of files) {
-    toast(`Uploading ${f.name}…`);
+    toast(T("Uploading {0}…", f.name));
     try {
       const r = await fetch(`/api/files?kind=${kind}&obj_id=${id}&name=${encodeURIComponent(f.name)}`, { method: "POST", headers: { "X-RhinoDocs": "1", "Content-Type": "application/octet-stream" }, credentials: "same-origin", body: f });
-      if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(typeof e.detail === "string" ? e.detail : `Upload failed (${r.status})`); }
+      if (!r.ok) { const e = await r.json().catch(() => ({})); throw new Error(typeof e.detail === "string" ? TS(e.detail) : T("Upload failed ({0})", r.status)); }
       done++;
     } catch (e) { toast(`${f.name}: ${e.message}`, true); }
   }
-  if (done) { toast(done === 1 ? "File added" : `${done} files added`); route(); }
+  if (done) { toast(done === 1 ? T("File added") : T("{0} files added", done)); route(); }
 }
-A.shareFile = async el => { await PUT(`/api/files/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? "Shown in the client portal" : "Hidden from the client portal"); route(); };
-A.delFile = async el => { if (!confirm(`Delete ${el.dataset.name} permanently?`)) return; await DEL("/api/files/" + el.dataset.id); toast("File deleted"); route(); };
-A.shareDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? "Shown in the client portal" : "Hidden from the client portal"); route(); };
+A.shareFile = async el => { await PUT(`/api/files/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? T("Shown in the client portal") : T("Hidden from the client portal")); route(); };
+A.delFile = async el => { if (!confirm(T("Delete {0} permanently?", el.dataset.name))) return; await DEL("/api/files/" + el.dataset.id); toast(T("File deleted")); route(); };
+A.shareDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/shared`, { shared: !!el.dataset.on }); toast(el.dataset.on ? T("Shown in the client portal") : T("Hidden from the client portal")); route(); };
 
 /* ---------- client onboarding and offboarding */
-const CK = { onboarding: "Onboarding", offboarding: "Offboarding" }, CK_DATE = { onboarding: "Go-live date", offboarding: "Last day of service" };
-const plainDate = d => d ? new Date(d + "T00:00").toLocaleDateString([], { dateStyle: "medium" }) : "";
-const progress = c => { const v = c.total ? Math.round(c.done / c.total * 100) : 0; return `<div class="bar" style="min-width:90px"><i style="width:${v}%;background:${v === 100 ? "var(--ok)" : "var(--brand)"}"></i></div><div class="small muted nowrap" style="margin-top:3px">${c.done} of ${c.total}</div>`; };
+const CK = { onboarding: T("Onboarding"), offboarding: T("Offboarding") }, CK_DATE = { onboarding: T("Go-live date"), offboarding: T("Last day of service") };
+const plainDate = d => d ? new Date(d + "T00:00").toLocaleDateString(LOCALE, { dateStyle: "medium" }) : "";
+const progress = c => { const v = c.total ? Math.round(c.done / c.total * 100) : 0; return `<div class="bar" style="min-width:90px"><i style="width:${v}%;background:${v === 100 ? "var(--ok)" : "var(--brand)"}"></i></div><div class="small muted nowrap" style="margin-top:3px">${c.done} ${T("of")} ${c.total}</div>`; };
 const kindBadge = k => `<span class="badge ${k === "offboarding" ? "warn" : ""}">${CK[k]}</span>`;
-const checklistTable = (list, org) => `<table><tr>${org ? "" : "<th>Client</th>"}<th>Type</th><th style="width:16%">Progress</th><th>Date</th><th>Next task</th></tr>${list.map(c => `<tr class="click" data-href="#/checklist/${c.id}">${org ? "" : `<td class="strong">${esc(c.org_name)}</td>`}<td>${kindBadge(c.kind)}</td><td>${progress(c)}</td><td class="nowrap">${plainDate(c.target)}</td>
-  <td>${!c.active ? `<span class="badge ok">Finished</span> <span class="small muted">${fmtD(c.finished)}</span>` : c.next ? esc(c.next.title) : "Ready to finish"}${c.overdue ? ` <span class="badge bad">${c.overdue} overdue</span>` : ""}</td></tr>`).join("")}</table>`;
-const startButtons = org => canEdit() ? btn("Start offboarding", "startChecklist", `data-kind="offboarding" data-org="${org || ""}"`) + btn("Start onboarding", "startChecklist", `data-kind="onboarding" data-org="${org || ""}"`, "primary", "plus") : "";
+const checklistTable = (list, org) => `<table><tr>${org ? "" : `<th>${T("Client")}</th>`}<th>${T("Type")}</th><th style="width:16%">${T("Progress")}</th><th>${T("Date")}</th><th>${T("Next task")}</th></tr>${list.map(c => `<tr class="click" data-href="#/checklist/${c.id}">${org ? "" : `<td class="strong">${esc(c.org_name)}</td>`}<td>${kindBadge(c.kind)}</td><td>${progress(c)}</td><td class="nowrap">${plainDate(c.target)}</td>
+  <td>${!c.active ? `<span class="badge ok">${T("Finished")}</span> <span class="small muted">${fmtD(c.finished)}</span>` : c.next ? esc(c.next.title) : T("Ready to finish")}${c.overdue ? ` <span class="badge bad">${c.overdue} ${T("overdue")}</span>` : ""}</td></tr>`).join("")}</table>`;
+const startButtons = org => canEdit() ? btn(T("Start offboarding"), "startChecklist", `data-kind="offboarding" data-org="${org || ""}"`) + btn(T("Start onboarding"), "startChecklist", `data-kind="onboarding" data-org="${org || ""}"`, "primary", "plus") : "";
 const personSelect = (name, v, none) => `<select name="${name}"><option value="">${none}</option>${S.staff.filter(x => x.active || x.id === v).map(x => `<option value="${x.id}" ${x.id === v ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>`;
 const personName = id => (S.staff.find(x => x.id === id) || {}).name || "";
 
 async function pageChecklists(tab) {
-  const tabs = [["active", "In progress", "list-checks"], ["finished", "Finished", "archive"]].concat(isAdmin() ? [["tasks", "Task lists", "scroll-text"], ["documents", "Document templates", "file-text"]] : []);
+  const tabs = [["active", T("In progress"), "list-checks"], ["finished", T("Finished"), "archive"]].concat(isAdmin() ? [["tasks", T("Task lists"), "scroll-text"], ["documents", T("Document templates"), "file-text"]] : []);
   let body;
   if (tab === "tasks" && isAdmin()) body = taskListsPage(await GET("/api/checklist-templates"));
   else if (tab === "documents" && isAdmin()) body = paperworkPage(S.paper = await GET("/api/paperwork"));
   else {
     const d = await GET("/api/checklists"), list = d.items.filter(c => c.active === (tab !== "finished")); S.staff = d.staff;
     if (tab === "finished") list.sort((a, b) => a.finished < b.finished ? 1 : -1);
-    body = card("", list.length ? checklistTable(list) : empty(tab === "finished" ? "Nothing finished yet." : "No client is being onboarded or offboarded. Start one to get a checklist with due dates.", "list-checks"), { flush: true });
+    body = card("", list.length ? checklistTable(list) : empty(tab === "finished" ? T("Nothing finished yet.") : T("No client is being onboarded or offboarded. Start one to get a checklist with due dates."), "list-checks"), { flush: true });
   }
-  return pageHead({ title: "Client onboarding and offboarding", icon: "list-checks", sub: "Checklists and documents for clients who are joining or leaving", actions: startButtons() }) +
+  return pageHead({ title: T("Client onboarding and offboarding"), icon: "list-checks", sub: T("Checklists and documents for clients who are joining or leaving"), actions: startButtons() }) +
     `<div class="tabs">${tabs.map(([k, l, i]) => `<a href="#/checklists/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${l}</a>`).join("")}</div>${body}`;
 }
 async function orgChecklists(id) {
   const d = await GET("/api/checklists?org_id=" + id); S.staff = d.staff; d.items.sort((a, b) => b.active - a.active);
-  return `<div class="toolbar"><span class="muted small">Tasks, dates and documents for this client joining or leaving.</span><div class="row">${startButtons(id)}</div></div>` +
-    card("", d.items.length ? checklistTable(d.items, true) : empty("No onboarding or offboarding for this client yet.", "list-checks"), { flush: true });
+  return `<div class="toolbar"><span class="muted small">${T("Tasks, dates and documents for this client joining or leaving.")}</span><div class="row">${startButtons(id)}</div></div>` +
+    card("", d.items.length ? checklistTable(d.items, true) : empty(T("No onboarding or offboarding for this client yet."), "list-checks"), { flush: true });
 }
 A.startChecklist = async el => {
   const kind = el.dataset.kind, on = kind === "onboarding", org = +el.dataset.org || 0;
   if (!S.staff) S.staff = (await GET("/api/checklists")).staff;
-  const orgs = S.orgs.filter(o => o.id === org || !["Internal", "Vendor"].includes(o.org_type) && o.status !== "Offboarded");
-  formModal(`Start ${kind}`, "startChecklist", `<input type="hidden" name="kind" value="${kind}"><div class="formgrid">
-    <div class="f"><label>Client</label><select name="org_id" id="ck-org" ${on ? "" : "required"}><option value="">${on ? "New client…" : "Choose a client"}</option>${orgs.map(o => `<option value="${o.id}" ${o.id === org ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
-    ${on ? `<div class="f" id="ck-new"><label>New client's name</label><input name="org_name" maxlength="200"></div>` : ""}
+  const orgs = S.orgs.filter(o => o.id === org || !['Internal', 'Vendor'].includes(o.org_type) && o.status !== 'Offboarded');
+  formModal(on ? T("Start onboarding") : T("Start offboarding"), "startChecklist", `<input type="hidden" name="kind" value="${kind}"><div class="formgrid">
+    <div class="f"><label>${T("Client")}</label><select name="org_id" id="ck-org" ${on ? "" : "required"}><option value="">${on ? T("New client…") : T("Choose a client")}</option>${orgs.map(o => `<option value="${o.id}" ${o.id === org ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
+    ${on ? `<div class="f" id="ck-new"><label>${T("New client's name")}</label><input name="org_name" maxlength="200"></div>` : ""}
     <div class="f"><label>${CK_DATE[kind]}</label><input name="target" type="date" required></div>
-    <div class="f"><label>Led by</label>${personSelect("owner_id", S.me.id, "Nobody yet")}</div></div>
-    <p class="small muted" style="margin-bottom:0">Due dates are set around the ${on ? "go-live date" : "last day"}. You can change every task afterward.${on ? " The client's status becomes Onboarding until you finish." : " The client's status becomes Offboarded when you finish."}</p>`, { submit: `Start ${kind}` });
+    <div class="f"><label>${T("Led by")}</label>${personSelect("owner_id", S.me.id, T("Nobody yet"))}</div></div>
+    <p class="small muted" style="margin-bottom:0">${on ? T("Due dates are set around the go-live date. You can change every task afterward. The client's status becomes Onboarding until you finish.") : T("Due dates are set around the last day. You can change every task afterward. The client's status becomes Offboarded when you finish.")}</p>`, { submit: on ? T("Start onboarding") : T("Start offboarding") });
   if (on) { const s = $("#ck-org"), n = $("#ck-new"), upd = () => { n.hidden = !!s.value; n.querySelector("input").required = !s.value; }; s.addEventListener("change", upd); upd(); }
 };
 F.startChecklist = async (f, d) => {
   const r = await POST("/api/checklists", { kind: d.kind, org_id: +d.org_id || null, org_name: d.org_id ? "" : d.org_name || "", target: d.target, owner_id: +d.owner_id || null });
-  closeModal(); await refreshMeta(); toast(`${CK[d.kind]} started`); location.hash = "#/checklist/" + r.id;
+  closeModal(); await refreshMeta(); toast(d.kind === "onboarding" ? T("Onboarding started") : T("Offboarding started")); location.hash = "#/checklist/" + r.id;
 };
 
 async function pageChecklist(id) {
@@ -854,124 +879,124 @@ async function pageChecklist(id) {
   c.tasks.forEach(t => { let g = groups.find(x => x[0] === t.section); if (!g) groups.push(g = [t.section, []]); g[1].push(t); });
   const row = t => `<tr class="${t.state === "open" ? "" : "off"}"><td><button type="button" class="tick ${t.state}" role="checkbox" aria-checked="${t.state === "done"}" aria-label="${esc(t.title)}" data-act="taskTick" data-id="${t.id}" data-to="${t.state === "open" ? "done" : "open"}" ${edit ? "" : "disabled"}>${t.state === "done" ? ic("check") : t.state === "skipped" ? ic("x") : ""}</button></td>
     <td><b>${esc(t.title)}</b>${t.detail ? `<div class="small muted">${esc(t.detail)}</div>` : ""}${t.note ? `<div class="small pre" style="margin-top:4px">${esc(t.note)}</div>` : ""}
-    ${t.state !== "open" ? `<div class="small muted">${t.state === "done" ? "Done" : "Not needed"} · ${esc(t.done_by)}, ${fmtD(t.done_at)}</div>` : ""}</td>
-    <td class="wh small">${esc(personName(t.owner_id))}</td><td class="wh">${t.overdue ? `<span class="badge bad">Due ${plainDate(t.due)}</span>` : `<span class="small muted">${plainDate(t.due)}</span>`}</td>
-    <td class="wh">${edit ? `<a class="icon-link" data-act="taskForm" data-id="${t.id}" title="Edit task">${ic("pencil", "sm")}</a>` : ""}</td></tr>`;
+    ${t.state !== "open" ? `<div class="small muted">${t.state === "done" ? T("Done") : T("Not needed")} · ${esc(t.done_by)}, ${fmtD(t.done_at)}</div>` : ""}</td>
+    <td class="wh small">${esc(personName(t.owner_id))}</td><td class="wh">${t.overdue ? `<span class="badge bad">${T("Due")} ${plainDate(t.due)}</span>` : `<span class="small muted">${plainDate(t.due)}</span>`}</td>
+    <td class="wh">${edit ? `<a class="icon-link" data-act="taskForm" data-id="${t.id}" title="${T("Edit task")}">${ic("pencil", "sm")}</a>` : ""}</td></tr>`;
   const on = c.kind === "onboarding", left = c.total - c.done, k = `data-id="${id}"`;
   return pageHead({
-    trail: [["On & offboarding", "#/checklists"], [c.org_name, "#/org/" + c.org_id]], title: `${CK[c.kind]}: ${esc(c.org_name)}`, icon: "list-checks", extra: c.active ? "" : ` <span class="badge ok">Finished</span>`,
-    sub: c.active ? `${CK_DATE[c.kind]}: <b>${plainDate(c.target)}</b>${c.owner_id ? ` · Led by ${esc(personName(c.owner_id))}` : ""}` : `Finished ${fmtD(c.finished)} by ${esc(c.finished_by)}`,
-    actions: (edit ? btn("Add task", "taskForm", "", "", "plus") + btn("Edit", "checkForm", "", "", "pencil") : "") + btn("Print", "print", "", "", "printer") + (isAdmin() ? btn("Delete", "checkDel", k, "danger", "trash-2") : "") +
-      (!canEdit() ? "" : c.active ? btn("Finish " + c.kind, "checkFinish", k, left ? "" : "primary", "check") : btn("Reopen", "checkReopen", k, "", "history"))
-  }) + `<div class="grid side-panel"><div>${groups.map(([s, list]) => `<div style="margin-bottom:16px">${card(esc(s || "Tasks"), `<table class="tasks">${list.map(row).join("")}</table>`, { flush: true, meta: `${list.filter(t => t.state !== "open").length} of ${list.length}` })}</div>`).join("") || card("", empty("No tasks. Add one to get started.", "list-checks"))}</div>
-  <div>${card("Progress", `${progress(c)}${c.overdue ? `<p style="margin:10px 0 0"><span class="badge bad">${c.overdue} overdue</span></p>` : ""}`)}<div style="height:16px"></div>
-   ${card("Documents", c.documents.length ? `<div class="list">${c.documents.map(d => `<a class="item" href="#/doc/${d.id}"><span class="cell-ic">${ic("file-text")}<span>${esc(d.title)}<div class="small muted">${ago(d.updated)}</div></span></span></a>`).join("")}</div>` : empty(on ? "Create a welcome letter, onboarding plan or sign-off." : "Create a confirmation letter, handover document or sign-off.", "file-text"), { flush: true, actions: canEdit() ? btn("Generate", "genDoc", k, "sm primary", "file-plus") : "" })}<div style="height:16px"></div>
+    trail: [[T("On & offboarding"), "#/checklists"], [c.org_name, "#/org/" + c.org_id]], title: `${CK[c.kind]}: ${esc(c.org_name)}`, icon: "list-checks", extra: c.active ? "" : ` <span class="badge ok">${T("Finished")}</span>`,
+    sub: c.active ? `${CK_DATE[c.kind]}: <b>${plainDate(c.target)}</b>${c.owner_id ? ` · ${T("Led by")} ${esc(personName(c.owner_id))}` : ""}` : `${T("Finished")} ${fmtD(c.finished)} ${T("by")} ${esc(c.finished_by)}`,
+    actions: (edit ? btn(T("Add task"), "taskForm", "", "", "plus") + btn(T("Edit"), "checkForm", "", "", "pencil") : "") + btn(T("Print"), "print", "", "", "printer") + (isAdmin() ? btn(T("Delete"), "checkDel", k, "danger", "trash-2") : "") +
+      (!canEdit() ? "" : c.active ? btn(on ? T("Finish onboarding") : T("Finish offboarding"), "checkFinish", k, left ? "" : "primary", "check") : btn(T("Reopen"), "checkReopen", k, "", "history"))
+  }) + `<div class="grid side-panel"><div>${groups.map(([s, list]) => `<div style="margin-bottom:16px">${card(esc(s || T("Tasks")), `<table class="tasks">${list.map(row).join("")}</table>`, { flush: true, meta: `${list.filter(t => t.state !== "open").length} ${T("of")} ${list.length}` })}</div>`).join("") || card("", empty(T("No tasks. Add one to get started."), "list-checks"))}</div>
+  <div>${card(T("Progress"), `${progress(c)}${c.overdue ? `<p style="margin:10px 0 0"><span class="badge bad">${c.overdue} ${T("overdue")}</span></p>` : ""}`)}<div style="height:16px"></div>
+   ${card(T("Documents"), c.documents.length ? `<div class="list">${c.documents.map(d => `<a class="item" href="#/doc/${d.id}"><span class="cell-ic">${ic("file-text")}<span>${esc(d.title)}<div class="small muted">${ago(d.updated)}</div></span></span></a>`).join("")}</div>` : empty(on ? T("Create a welcome letter, onboarding plan or sign-off.") : T("Create a confirmation letter, handover document or sign-off."), "file-text"), { flush: true, actions: canEdit() ? btn(T("Generate"), "genDoc", k, "sm primary", "file-plus") : "" })}<div style="height:16px"></div>
    ${on ? healthCard(c) : stillOpenCard(c)}</div></div>`;
 }
 function healthCard(c) {
-  return card("Documentation so far", c.health.findings.length ? `<table>${c.health.findings.map(f => `<tr><td class="small">${esc(f.text)}</td></tr>`).join("")}</table>` : empty("Nothing missing.", "circle-check"), { flush: true, actions: lbtn("Open", "#/org/" + c.org_id, "sm"), meta: `${c.health.score} / 100` });
+  return card(T("Documentation so far"), c.health.findings.length ? `<table>${c.health.findings.map(f => `<tr><td class="small">${esc(TS(f.text))}</td></tr>`).join("")}</table>` : empty(T("Nothing missing."), "circle-check"), { flush: true, actions: lbtn(T("Open"), "#/org/" + c.org_id, "sm"), meta: `${c.health.score} / 100` });
 }
 function stillOpenCard(c) {
-  const s = c.still_open, n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const s = c.still_open, n = (k, one, many) => `${k} ${T(k === 1 ? one : many)}`;
   const row = (bad, text, sub, href) => `<tr ${href ? `class="click" data-href="${href}"` : ""}><td><span class="cell-ic">${ic(bad ? "triangle-alert" : "circle-check")}<span>${text}${sub ? `<div class="small muted">${esc(sub)}</div>` : ""}</span></span></td></tr>`;
-  return card(`Still open in ${esc(S.brand)}`, `<table>${row(s.portal_users.length, n(s.portal_users.length, "active portal user", "active portal users"), s.portal_users.join(", "), isAdmin() && s.portal_users.length ? "#/admin/users" : "")}
-    ${row(s.integrations.length, n(s.integrations.length, "integration", "integrations") + " for this client", s.integrations.join(", "), isAdmin() && s.integrations.length ? "#/admin/integrations" : "")}
+  return card(`${T("Still open in")} ${esc(S.brand)}`, `<table>${row(s.portal_users.length, n(s.portal_users.length, "active portal user", "active portal users"), s.portal_users.join(", "), isAdmin() && s.portal_users.length ? "#/admin/users" : "")}
+    ${row(s.integrations.length, n(s.integrations.length, "integration for this client", "integrations for this client"), s.integrations.join(", "), isAdmin() && s.integrations.length ? "#/admin/integrations" : "")}
     ${row(s.shared_documents, n(s.shared_documents, "shared document", "shared documents"), "", `#/org/${c.org_id}/documents`)}
-    ${row(s.passwords, n(s.passwords, "saved password", "saved passwords"), s.passwords ? "Delete them when you no longer need to keep them" : "", `#/org/${c.org_id}/passwords`)}</table>`, { flush: true });
+    ${row(s.passwords, n(s.passwords, "saved password", "saved passwords"), s.passwords ? T("Delete them when you no longer need to keep them") : "", `#/org/${c.org_id}/passwords`)}</table>`, { flush: true });
 }
 async function stay() { const y = window.scrollY; await route(); window.scrollTo(0, y); }
 A.taskTick = async el => { await PUT(`/api/checklist-tasks/${el.dataset.id}/state`, { state: el.dataset.to }); await stay(); };
 A.taskForm = el => {
   const t = S.check.tasks.find(x => x.id === +el.dataset.id) || { state: "open" }, sections = [...new Set(S.check.tasks.map(x => x.section).filter(Boolean))];
-  formModal(t.id ? "Edit task" : "Add task", "saveTask", `<input type="hidden" name="id" value="${t.id || ""}"><div class="formgrid">
-    <div class="f wide"><label>Task</label><input name="title" required maxlength="300" value="${esc(t.title)}"></div>
-    <div class="f wide"><label>Details</label><input name="detail" maxlength="1000" value="${esc(t.detail)}"></div>
-    <div class="f"><label>Section</label><input name="section" maxlength="200" value="${esc(t.section)}" list="ck-sections"><datalist id="ck-sections">${sections.map(s => `<option>${esc(s)}</option>`).join("")}</datalist></div>
-    <div class="f"><label>Status</label><select name="state">${[["open", "To do"], ["done", "Done"], ["skipped", "Not needed"]].map(([v, l]) => `<option value="${v}" ${v === t.state ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="f"><label>Due</label><input name="due" type="date" value="${esc(t.due)}"></div><div class="f"><label>Assigned to</label>${personSelect("owner_id", t.owner_id, "Whoever leads it")}</div>
-    <div class="f wide"><label>Notes</label><textarea name="note" maxlength="5000">${esc(t.note)}</textarea><div class="hint">Don't put passwords here. Save them under Passwords.</div></div></div>
-    ${t.id ? btn("Delete task", "taskDel", `data-id="${t.id}"`, "sm danger", "trash-2") : ""}`, { submit: t.id ? "Save changes" : "Add task" });
+  formModal(t.id ? T("Edit task") : T("Add task"), "saveTask", `<input type="hidden" name="id" value="${t.id || ""}"><div class="formgrid">
+    <div class="f wide"><label>${T("Task")}</label><input name="title" required maxlength="300" value="${esc(t.title)}"></div>
+    <div class="f wide"><label>${T("Details")}</label><input name="detail" maxlength="1000" value="${esc(t.detail)}"></div>
+    <div class="f"><label>${T("Section")}</label><input name="section" maxlength="200" value="${esc(t.section)}" list="ck-sections"><datalist id="ck-sections">${sections.map(s => `<option>${esc(s)}</option>`).join("")}</datalist></div>
+    <div class="f"><label>${T("Status")}</label><select name="state">${[["open", T("To do")], ["done", T("Done")], ["skipped", T("Not needed")]].map(([v, l]) => `<option value="${v}" ${v === t.state ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="f"><label>${T("Due")}</label><input name="due" type="date" value="${esc(t.due)}"></div><div class="f"><label>${T("Assigned to")}</label>${personSelect("owner_id", t.owner_id, T("Whoever leads it"))}</div>
+    <div class="f wide"><label>${T("Notes")}</label><textarea name="note" maxlength="5000">${esc(t.note)}</textarea><div class="hint">${T("Don't put passwords here. Save them under Passwords.")}</div></div></div>
+    ${t.id ? btn(T("Delete task"), "taskDel", `data-id="${t.id}"`, "sm danger", "trash-2") : ""}`, { submit: t.id ? T("Save changes") : T("Add task") });
 };
 F.saveTask = async (f, d) => {
   const id = d.id; delete d.id; d.due = d.due || null; d.owner_id = +d.owner_id || null;
-  id ? await PUT("/api/checklist-tasks/" + id, d) : await POST(`/api/checklists/${S.check.id}/tasks`, d); closeModal(); toast(id ? "Task saved" : "Task added"); await stay();
+  id ? await PUT("/api/checklist-tasks/" + id, d) : await POST(`/api/checklists/${S.check.id}/tasks`, d); closeModal(); toast(id ? T("Task saved") : T("Task added")); await stay();
 };
-A.taskDel = async el => { if (!confirm("Delete this task? To keep a record of it, set its status to Not needed instead.")) return; await DEL("/api/checklist-tasks/" + el.dataset.id); closeModal(); toast("Task deleted"); await stay(); };
-A.checkForm = () => formModal(`Edit ${S.check.kind}`, "saveCheck", `<div class="formgrid"><div class="f"><label>${CK_DATE[S.check.kind]}</label><input name="target" type="date" required value="${esc(S.check.target)}"><div class="hint">Due dates of open tasks move by the same number of days.</div></div>
-  <div class="f"><label>Led by</label>${personSelect("owner_id", S.check.owner_id, "Nobody yet")}</div></div>`, { submit: "Save changes" });
-F.saveCheck = async (f, d) => { await PUT("/api/checklists/" + S.check.id, { target: d.target, owner_id: +d.owner_id || null }); closeModal(); toast("Saved"); route(); };
+A.taskDel = async el => { if (!confirm(T("Delete this task? To keep a record of it, set its status to Not needed instead."))) return; await DEL("/api/checklist-tasks/" + el.dataset.id); closeModal(); toast(T("Task deleted")); await stay(); };
+A.checkForm = () => formModal(S.check.kind === "onboarding" ? T("Edit onboarding") : T("Edit offboarding"), "saveCheck", `<div class="formgrid"><div class="f"><label>${CK_DATE[S.check.kind]}</label><input name="target" type="date" required value="${esc(S.check.target)}"><div class="hint">${T("Due dates of open tasks move by the same number of days.")}</div></div>
+  <div class="f"><label>${T("Led by")}</label>${personSelect("owner_id", S.check.owner_id, T("Nobody yet"))}</div></div>`, { submit: T("Save changes") });
+F.saveCheck = async (f, d) => { await PUT("/api/checklists/" + S.check.id, { target: d.target, owner_id: +d.owner_id || null }); closeModal(); toast(T("Saved")); route(); };
 A.checkFinish = async el => {
   const c = S.check, s = c.still_open, left = c.total - c.done;
-  if (left) throw new Error(`${left} task${left === 1 ? "" : "s"} left. Finish them, or mark them as not needed.`);
-  const warn = s ? [s.portal_users.length && "- its portal users can still sign in", s.integrations.length && "- its integrations are still syncing"].filter(Boolean) : [];
-  if (!confirm(`Finish ${c.kind} for ${c.org_name}? Its status becomes ${s ? "Offboarded" : "Active"}.${warn.length ? "\n\nStill open:\n" + warn.join("\n") : ""}`)) return;
-  await POST(`/api/checklists/${el.dataset.id}/finish`); await refreshMeta(); toast(`${CK[c.kind]} finished`); route();
+  if (left) throw new Error(T(left === 1 ? "{0} task left. Finish it, or mark it as not needed." : "{0} tasks left. Finish them, or mark them as not needed.", left));
+  const warn = s ? [s.portal_users.length && T("- its portal users can still sign in"), s.integrations.length && T("- its integrations are still syncing")].filter(Boolean) : [];
+  if (!confirm(T(s ? "Finish offboarding for {0}? Its status becomes Offboarded." : "Finish onboarding for {0}? Its status becomes Active.", c.org_name) + (warn.length ? "\n\n" + T("Still open:") + "\n" + warn.join("\n") : ""))) return;
+  await POST(`/api/checklists/${el.dataset.id}/finish`); await refreshMeta(); toast(c.kind === "onboarding" ? T("Onboarding finished") : T("Offboarding finished")); route();
 };
-A.checkReopen = async el => { await POST(`/api/checklists/${el.dataset.id}/reopen`); await refreshMeta(); toast("Reopened"); route(); };
-A.checkDel = async el => { if (!confirm(`Delete this ${S.check.kind} checklist and its notes? The client and its documents stay.`)) return; await DEL("/api/checklists/" + el.dataset.id); await refreshMeta(); toast("Checklist deleted"); location.hash = "#/checklists"; };
+A.checkReopen = async el => { await POST(`/api/checklists/${el.dataset.id}/reopen`); await refreshMeta(); toast(T("Reopened")); route(); };
+A.checkDel = async el => { if (!confirm(T("Delete this checklist and its notes? The client and its documents stay."))) return; await DEL("/api/checklists/" + el.dataset.id); await refreshMeta(); toast(T("Checklist deleted")); location.hash = "#/checklists"; };
 
 /* ---------- onboarding and offboarding documents */
 A.genDoc = async el => {
   const list = (await GET("/api/paperwork")).templates.filter(t => t.kind === S.check.kind);
-  formModal("Generate a document", "genDoc", `<input type="hidden" name="cid" value="${el.dataset.id}"><div class="f"><label>Document</label><select name="template">${list.map(t => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join("")}</select></div>
-    <p class="small muted" style="margin-bottom:0">It's filled in with this client's details and saved under Documents, where you can edit it, print it or save it as PDF. Passwords are never included. Read it before you send it.</p>`, { submit: "Generate" });
+  formModal(T("Generate a document"), "genDoc", `<input type="hidden" name="cid" value="${el.dataset.id}"><div class="f"><label>${T("Document")}</label><select name="template">${list.map(t => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join("")}</select></div>
+    <p class="small muted" style="margin-bottom:0">${T("It's filled in with this client's details and saved under Documents, where you can edit it, print it or save it as PDF. Passwords are never included. Read it before you send it.")}</p>`, { submit: T("Generate") });
 };
 F.genDoc = async (f, d) => {
   const r = await POST(`/api/checklists/${d.cid}/documents`, { template: d.template }); closeModal(); location.hash = "#/doc/" + r.id;
-  toast(r.missing.length ? `Fill in the parts in [brackets]: ${r.missing.join(", ")}` : "Document created");
+  toast(r.missing.length ? T("Fill in the parts in [brackets]: {0}", r.missing.join(", ")) : T("Document created"));
 };
 const accent = b => b ? ";--accent:" + b.color : "";
 function letterhead(b) {
   if (!b) return "";
   const lines = [b.address, [b.phone, b.email].filter(Boolean).join(" · "), b.website].filter(Boolean);
-  return `<header class="letterhead"><img src="${esc(b.logo)}" alt="${esc(b.name || "Company logo")}">${b.name || lines.length ? `<div>${b.name ? `<b>${esc(b.name)}</b>` : ""}${lines.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}</header>`;
+  return `<header class="letterhead"><img src="${esc(b.logo)}" alt="${esc(b.name || T("Company logo"))}">${b.name || lines.length ? `<div>${b.name ? `<b>${esc(b.name)}</b>` : ""}${lines.map(x => `<span>${esc(x)}</span>`).join("")}</div>` : ""}</header>`;
 }
-A.brandDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/branded`, { branded: !!el.dataset.on }); toast(el.dataset.on ? "Letterhead added" : "Letterhead removed"); route(); };
+A.brandDoc = async el => { await PUT(`/api/documents/${el.dataset.id}/branded`, { branded: !!el.dataset.on }); toast(el.dataset.on ? T("Letterhead added") : T("Letterhead removed")); route(); };
 A.printDoc = () => {
   const root = document.documentElement, theme = root.dataset.theme; root.dataset.theme = "light"; // dark mode would print pale text
   document.body.classList.add("doc-print"); document.body.classList.toggle("titled", !!$(".md-body h1"));
   window.print(); document.body.classList.remove("doc-print", "titled"); if (theme) root.dataset.theme = theme; else delete root.dataset.theme;
 };
 function taskListsPage(t) {
-  return `<p class="muted small">One task per line: <code>days | task | details</code>. Days count from the go-live date or last day, so -7 is a week before. Leave the days empty for no due date. Lines starting with # are sections. Changes apply to checklists you start from now on.</p>
-  <div class="grid g2">${Object.keys(CK).map(k => card(CK[k], `<form data-form="saveTaskList"><input type="hidden" name="kind" value="${k}"><textarea name="text" spellcheck="true" style="height:520px;font-family:var(--mono);font-size:12px;white-space:pre;overflow:auto" aria-label="${CK[k]} tasks">${esc(t[k].text)}</textarea>
-    <div class="row" style="margin-top:12px"><button class="btn primary">Save ${k} tasks</button>${t[k].custom ? btn("Restore the built-in list", "resetTaskList", `data-kind="${k}"`) : ""}</div></form>`, { actions: t[k].custom ? '<span class="badge ok">Customized</span>' : '<span class="badge">Built-in</span>' })).join("")}</div>`;
+  return `<p class="muted small">${T("One task per line:")} <code>${T("days | task | details")}</code>. ${T("Days count from the go-live date or last day, so -7 is a week before. Leave the days empty for no due date. Lines starting with # are sections. Changes apply to checklists you start from now on.")}</p>
+  <div class="grid g2">${Object.keys(CK).map(k => card(CK[k], `<form data-form="saveTaskList"><input type="hidden" name="kind" value="${k}"><textarea name="text" spellcheck="true" style="height:520px;font-family:var(--mono);font-size:12px;white-space:pre;overflow:auto" aria-label="${CK[k]}">${esc(t[k].text)}</textarea>
+    <div class="row" style="margin-top:12px"><button class="btn primary">${T("Save tasks")}</button>${t[k].custom ? btn(T("Restore the built-in list"), "resetTaskList", `data-kind="${k}"`) : ""}</div></form>`, { actions: t[k].custom ? `<span class="badge ok">${T("Customized")}</span>` : `<span class="badge">${T("Built-in")}</span>` })).join("")}</div>`;
 }
-F.saveTaskList = async (f, d) => { if (!d.text.trim()) throw new Error("Add at least one task"); await PUT("/api/checklist-templates/" + d.kind, { text: d.text }); toast("Task list saved"); await stay(); };
-A.resetTaskList = async el => { if (!confirm("Replace your list with the built-in one?")) return; await PUT("/api/checklist-templates/" + el.dataset.kind, { text: "" }); toast("Built-in list restored"); route(); };
+F.saveTaskList = async (f, d) => { if (!d.text.trim()) throw new Error(T("Add at least one task")); await PUT("/api/checklist-templates/" + d.kind, { text: d.text }); toast(T("Task list saved")); await stay(); };
+A.resetTaskList = async el => { if (!confirm(T("Replace your list with the built-in one?"))) return; await PUT("/api/checklist-templates/" + el.dataset.kind, { text: "" }); toast(T("Built-in list restored")); route(); };
 function paperworkPage(p) {
   const co = p.company, f = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" value="${esc(co[k])}" placeholder="${ph}"></div>`;
-  return card("Your company details", `<form data-form="saveCompany"><p class="muted" style="margin-top:0">Used in letters and forms.</p><div class="formgrid">${f("name", "Company name", "Example IT")}${f("address", "Address", "1 Main St, Springfield, IL 62701")}${f("phone", "Support phone", "555-0100")}${f("email", "Support email", "support@example.com")}${f("website", "Website", "example.com")}</div><button class="btn primary">Save details</button></form>`) + `<div style="height:16px"></div>` + brandingCard(p.letterhead) + `<div style="height:16px"></div>` +
-    card("Document templates", `<table><tr><th>Document</th><th>Used for</th><th>Source</th><th></th></tr>${p.templates.map(t => `<tr><td class="strong">${esc(t.name)}</td><td>${kindBadge(t.kind)}</td><td>${t.builtin ? `<span class="badge ${t.changed ? "ok" : ""}">${t.changed ? "Customized" : "Built-in"}</span>` : '<span class="badge ok">Added here</span>'}</td>
-      <td class="num nowrap">${btn("Edit", "paperForm", `data-k="${esc(t.slug)}"`, "sm")}${!t.builtin || t.changed ? " " + btn(t.builtin ? "Restore" : "Delete", "paperDel", `data-k="${esc(t.slug)}" data-b="${t.builtin ? 1 : ""}"`, "sm danger") : ""}</td></tr>`).join("")}</table>`, { flush: true, actions: btn("Add template", "paperForm", "", "sm primary", "plus") });
+  return card(T("Your company details"), `<form data-form="saveCompany"><p class="muted" style="margin-top:0">${T("Used in letters and forms.")}</p><div class="formgrid">${f("name", T("Company name"), T("Example IT"))}${f("address", T("Address"), T("1 Main St, Springfield, IL 62701"))}${f("phone", T("Support phone"), "555-0100")}${f("email", T("Support email"), "support@example.com")}${f("website", T("Website"), "example.com")}</div><button class="btn primary">${T("Save details")}</button></form>`) + `<div style="height:16px"></div>` + brandingCard(p.letterhead) + `<div style="height:16px"></div>` +
+    card(T("Document templates"), `<table><tr><th>${T("Document")}</th><th>${T("Used for")}</th><th>${T("Source")}</th><th></th></tr>${p.templates.map(t => `<tr><td class="strong">${esc(t.name)}</td><td>${kindBadge(t.kind)}</td><td>${t.builtin ? `<span class="badge ${t.changed ? "ok" : ""}">${t.changed ? T("Customized") : T("Built-in")}</span>` : `<span class="badge ok">${T("Added here")}</span>`}</td>
+      <td class="num nowrap">${btn(T("Edit"), "paperForm", `data-k="${esc(t.slug)}"`, "sm")}${!t.builtin || t.changed ? " " + btn(t.builtin ? T("Restore") : T("Delete"), "paperDel", `data-k="${esc(t.slug)}" data-b="${t.builtin ? 1 : ""}"`, "sm danger") : ""}</td></tr>`).join("")}</table>`, { flush: true, actions: btn(T("Add template"), "paperForm", "", "sm primary", "plus") });
 }
 function brandingCard(b) {
-  return card("Branding", `<form data-form="saveBranding"><p class="muted" style="margin-top:0">Shown at the top of generated documents, on screen, in the client portal and in PDFs.</p>
+  return card(T("Branding"), `<form data-form="saveBranding"><p class="muted" style="margin-top:0">${T("Shown at the top of generated documents, on screen, in the client portal and in PDFs.")}</p>
     <div class="md-body letterhead-preview" style="--accent:${b.color}">${letterhead(b)}</div>
-    <div class="formgrid"><div class="f"><label>Logo</label><input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp"><div class="hint">Up to 1 MB. A wide logo on a white or transparent background looks best.</div></div>
-    <div class="f"><label>Accent color</label><input type="color" name="color" value="${b.color}" style="width:72px;height:36px;padding:3px"></div></div>
-    <div class="row"><button class="btn primary">Save branding</button>${b.own_logo ? btn("Use the built-in logo", "resetLogo") : ""}</div></form>`);
+    <div class="formgrid"><div class="f"><label>${T("Logo")}</label><input type="file" name="logo" accept="image/png,image/jpeg,image/gif,image/webp"><div class="hint">${T("Up to 1 MB. A wide logo on a white or transparent background looks best.")}</div></div>
+    <div class="f"><label>${T("Accent color")}</label><input type="color" name="color" value="${b.color}" style="width:72px;height:36px;padding:3px"></div></div>
+    <div class="row"><button class="btn primary">${T("Save branding")}</button>${b.own_logo ? btn(T("Use the built-in logo"), "resetLogo") : ""}</div></form>`);
 }
 F.saveBranding = async f => {
   const file = f.elements.logo.files[0]; let logo = null;
   if (file) {
-    if (file.size > 1024 * 1024) throw new Error("The logo can be up to 1 MB");
-    logo = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error("The file couldn't be read")); r.readAsDataURL(file); });
+    if (file.size > 1024 * 1024) throw new Error(T("The logo can be up to 1 MB"));
+    logo = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(new Error(T("The file couldn't be read"))); r.readAsDataURL(file); });
   }
-  await PUT("/api/branding", { color: f.elements.color.value, logo }); toast("Branding saved"); await stay();
+  await PUT("/api/branding", { color: f.elements.color.value, logo }); toast(T("Branding saved")); await stay();
 };
-A.resetLogo = async () => { await PUT("/api/branding", { color: S.paper.letterhead.color, logo: "" }); toast("Built-in logo restored"); await stay(); };
-F.saveCompany = async (f, d) => { await PUT("/api/company", d); toast("Company details saved"); await stay(); };
+A.resetLogo = async () => { await PUT("/api/branding", { color: S.paper.letterhead.color, logo: "" }); toast(T("Built-in logo restored")); await stay(); };
+F.saveCompany = async (f, d) => { await PUT("/api/company", d); toast(T("Company details saved")); await stay(); };
 
 A.paperForm = el => {
-  const t = S.paper.templates.find(x => x.slug === el.dataset.k) || { kind: "onboarding", body: "# Title\n\nDear {{contact}},\n" };
-  formModal(t.slug ? `Edit ${esc(t.name)}` : "Add a document template", "savePaper", `<input type="hidden" name="slug" value="${esc(t.slug)}"><div class="formgrid"><div class="f"><label>Name</label><input name="name" required maxlength="150" value="${esc(t.name)}"></div>
-    <div class="f"><label>Used for</label><select name="kind">${Object.entries(CK).map(([k, l]) => `<option value="${k}" ${k === t.kind ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <div class="f wide"><label>Text (Markdown)</label><textarea name="body" required style="height:380px;font-family:var(--mono);font-size:12px">${esc(t.body)}</textarea></div></div>
-    <details><summary class="small">Placeholders you can use</summary><table>${Object.entries(S.paper.placeholders).map(([k, l]) => `<tr><td class="mono small nowrap">{{${k}}}</td><td class="small">${esc(l)}</td></tr>`).join("")}</table></details>`, { wide: true, submit: "Save template" });
+  const t = S.paper.templates.find(x => x.slug === el.dataset.k) || { kind: "onboarding", body: T("# Title\n\nDear {{contact}},\n") };
+  formModal(t.slug ? T("Edit {0}", esc(t.name)) : T("Add a document template"), "savePaper", `<input type="hidden" name="slug" value="${esc(t.slug)}"><div class="formgrid"><div class="f"><label>${T("Name")}</label><input name="name" required maxlength="150" value="${esc(t.name)}"></div>
+    <div class="f"><label>${T("Used for")}</label><select name="kind">${Object.entries(CK).map(([k, l]) => `<option value="${k}" ${k === t.kind ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <div class="f wide"><label>${T("Text (Markdown)")}</label><textarea name="body" required style="height:380px;font-family:var(--mono);font-size:12px">${esc(t.body)}</textarea></div></div>
+    <details><summary class="small">${T("Placeholders you can use")}</summary><table>${Object.entries(S.paper.placeholders).map(([k, l]) => `<tr><td class="mono small nowrap">{{${k}}}</td><td class="small">${esc(TS(l))}</td></tr>`).join("")}</table></details>`, { wide: true, submit: T("Save template") });
 };
-F.savePaper = async (f, d) => { const k = d.slug; delete d.slug; k ? await PUT("/api/paperwork/" + k, d) : await POST("/api/paperwork", d); closeModal(); toast("Template saved"); await stay(); };
-A.paperDel = async el => { if (!confirm(el.dataset.b ? "Replace your version with the built-in one?" : "Delete this template? Documents already created from it stay.")) return; await DEL("/api/paperwork/" + el.dataset.k); toast(el.dataset.b ? "Built-in template restored" : "Template deleted"); await stay(); };
+F.savePaper = async (f, d) => { const k = d.slug; delete d.slug; k ? await PUT("/api/paperwork/" + k, d) : await POST("/api/paperwork", d); closeModal(); toast(T("Template saved")); await stay(); };
+A.paperDel = async el => { if (!confirm(el.dataset.b ? T("Replace your version with the built-in one?") : T("Delete this template? Documents already created from it stay."))) return; await DEL("/api/paperwork/" + el.dataset.k); toast(el.dataset.b ? T("Built-in template restored") : T("Template deleted")); await stay(); };
 
 /* ---------- network diagram */
 const RANK = { Firewall: 2, Router: 2, Switch: 3, "Access Point": 4, Server: 5, Hypervisor: 5, "NAS / SAN": 5, "Virtual Machine": 6, UPS: 8, Workstation: 8, Laptop: 8, Printer: 8, Phone: 8, Other: 8 };
@@ -1008,88 +1033,91 @@ function diagramSvg(g, link) {
   extra.forEach((e, i) => { let [a, b] = [by.get(e.a), by.get(e.b)]; if (a.y > b.y) [a, b] = [b, a]; const off = 10 + i % 3 * 5, ax = a.x + W / 2 + 12 + i % 3 * 8, bx = b.x + W / 2 - 12 - i % 3 * 8; lines.push(`<path class="extra" d="M${ax} ${a.y + H}v${off}H${bx}V${a.y === b.y ? b.y + H : b.y}"><title>${esc(e.note)}</title></path>`); });
   const KIND = { Firewall: "shield", Router: "router", Switch: "router", "Access Point": "wifi", "NAS / SAN": "hard-drive", Workstation: "monitor", Laptop: "laptop", Printer: "printer", Phone: "phone" };
   const boxes = [...by.values()].map(n => {
-    const sub = [n.sub || n.kind, n.stacked && n.note].filter(Boolean).join(" · ");
+    const sub = [n.sub || label(n.kind), n.stacked && n.note].filter(Boolean).join(" · ");
     return (n.note && !n.stacked ? `<text class="note" x="${n.x + W / 2}" y="${n.y - 14}">${esc(cut(n.note, 26))}</text>` : "") +
-      `<a href="${link(n)}"><g class="node ${n.state}" transform="translate(${n.x} ${n.y})"><title>${esc([n.name, n.kind, n.sub, n.note].filter(Boolean).join(" · "))}</title><rect width="${W}" height="${H}" rx="8"/><svg class="ic" x="12" y="17" width="16" height="16"><use href="/static/icons.svg#i-${KIND[n.kind] || (ICONS.has(n.icon) ? n.icon : "box")}"/></svg><text x="38" y="21" class="nm">${esc(cut(n.name, 18))}</text><text x="38" y="37" class="sb">${esc(cut(sub, 22))}</text>${["ok", "warn", "bad"].includes(n.state) ? `<circle cx="${W - 12}" cy="12" r="4"/>` : ""}</g></a>`; }).join("");
-  return { svg: `<div class="diagram"><svg viewBox="0 0 ${width} ${bottom + 20}" width="${width}" height="${bottom + 20}" role="img" aria-label="Network diagram"><g class="edges">${lines.join("")}</g>${boxes}</svg></div>`, loose };
+      `<a href="${link(n)}"><g class="node ${n.state}" transform="translate(${n.x} ${n.y})"><title>${esc([n.name, label(n.kind), n.sub, n.note].filter(Boolean).join(" · "))}</title><rect width="${W}" height="${H}" rx="8"/><svg class="ic" x="12" y="17" width="16" height="16"><use href="/static/icons.svg#i-${KIND[n.kind] || (ICONS.has(n.icon) ? n.icon : "box")}"/></svg><text x="38" y="21" class="nm">${esc(cut(n.name, 18))}</text><text x="38" y="37" class="sb">${esc(cut(sub, 22))}</text>${["ok", "warn", "bad"].includes(n.state) ? `<circle cx="${W - 12}" cy="12" r="4"/>` : ""}</g></a>`; }).join("");
+  return { svg: `<div class="diagram"><svg viewBox="0 0 ${width} ${bottom + 20}" width="${width}" height="${bottom + 20}" role="img" aria-label="${T("Network diagram")}"><g class="edges">${lines.join("")}</g>${boxes}</svg></div>`, loose };
 }
 function diagramView(g, link, head = "") {
   const { svg, loose } = diagramSvg(g, link);
-  return head + card("", svg || empty("Nothing is connected yet. Link items to draw the diagram.", "network"), { flush: true }) +
-    (loose.length ? `<div style="height:16px"></div>${card("Not connected", `<div class="chips">${loose.map(n => `<a class="badge" href="${link(n)}">${esc(n.name)}</a>`).join("")}</div>`, { meta: `${loose.length}` })}` : "");
+  return head + card("", svg || empty(T("Nothing is connected yet. Link items to draw the diagram."), "network"), { flush: true }) +
+    (loose.length ? `<div style="height:16px"></div>${card(T("Not connected"), `<div class="chips">${loose.map(n => `<a class="badge" href="${link(n)}">${esc(n.name)}</a>`).join("")}</div>`, { meta: `${loose.length}` })}` : "");
 }
 async function orgDiagram(id) {
   const g = await GET(`/api/orgs/${id}/diagram`); S.diagram = g;
-  return diagramView(g, n => "#/record/" + n.id, `<div class="toolbar"><span class="muted small">Drawn from the links between items. Dashed lines are extra links, and the dot shows monitoring status.</span><span class="row">${btn("Print", "print", "", "", "printer")}${canEdit() && g.nodes.length > 1 ? btn("Connect items", "connectItems", "", "primary", "plus") : ""}</span></div>`);
+  return diagramView(g, n => "#/record/" + n.id, `<div class="toolbar"><span class="muted small">${T("Drawn from the links between items. Dashed lines are extra links, and the dot shows monitoring status.")}</span><span class="row">${btn(T("Print"), "print", "", "", "printer")}${canEdit() && g.nodes.length > 1 ? btn(T("Connect items"), "connectItems", "", "primary", "plus") : ""}</span></div>`);
 }
 A.connectItems = () => {
-  const opts = `<option value="">Select…</option>${S.diagram.nodes.map(n => `<option value="${n.id}">${esc(n.name)} (${esc(n.kind)})</option>`).join("")}`;
-  formModal("Connect items", "connectItems", `<div class="formgrid"><div class="f"><label>Item</label><select name="a" required>${opts}</select></div><div class="f"><label>Connects to</label><select name="b" required>${opts}</select></div></div>
-  <div class="f"><label>Label <span class="faint">(optional)</span></label><input name="note" maxlength="300" placeholder="e.g. port 24, uplink, runs on"></div>`, { submit: "Connect" });
+  const opts = `<option value="">${T("Select…")}</option>${S.diagram.nodes.map(n => `<option value="${n.id}">${esc(n.name)} (${esc(label(n.kind))})</option>`).join("")}`;
+  formModal(T("Connect items"), "connectItems", `<div class="formgrid"><div class="f"><label>${T("Item")}</label><select name="a" required>${opts}</select></div><div class="f"><label>${T("Connects to")}</label><select name="b" required>${opts}</select></div></div>
+  <div class="f"><label>${T("Label")} <span class="faint">${T("(optional)")}</span></label><input name="note" maxlength="300" placeholder="${T("e.g. port 24, uplink, runs on")}"></div>`, { submit: T("Connect") });
 };
 F.connectItems = async (f, d) => {
-  if (d.a === d.b) return toast("Choose two different items.", true);
-  if (S.diagram.edges.some(e => (e.a === +d.a && e.b === +d.b) || (e.a === +d.b && e.b === +d.a))) return toast("These items are already connected.", true);
-  await POST("/api/relations", { a_kind: "record", a_id: +d.a, b_kind: "record", b_id: +d.b, note: d.note }); closeModal(); toast("Items connected"); route();
+  if (d.a === d.b) return toast(T("Choose two different items."), true);
+  if (S.diagram.edges.some(e => (e.a === +d.a && e.b === +d.b) || (e.a === +d.b && e.b === +d.a))) return toast(T("These items are already connected."), true);
+  await POST("/api/relations", { a_kind: "record", a_id: +d.a, b_kind: "record", b_id: +d.b, note: d.note }); closeModal(); toast(T("Items connected")); route();
 };
 
 /* ---------- client portal */
 async function pagePortal(oid, tab = "overview", item) {
-  if (!oid) return pageHead({ title: "Client portal" }) + card("", empty("Your account isn't linked to an organization yet. Ask your IT provider.", "building-2"));
+  if (!oid) return pageHead({ title: T("Client portal") }) + card("", empty(T("Your account isn't linked to an organization yet. Ask your IT provider."), "building-2"));
   const q = isClient() ? "" : "?org_id=" + oid, d = await GET("/api/portal" + q), base = `#/portal/${oid}/`;
   const href = f => `/api/portal/files/${f.id}${q}`, recHref = r => base + "item/" + r.id;
+  d.types = d.types.map(localType);
   const types = d.types.map(t => ({ ...t, rows: d.records.filter(r => r.type === t.slug) })).filter(t => t.rows.length);
   const rec = tab === "item" && d.records.find(r => r.id === +item), on = rec ? rec.type : tab === "doc" ? "documents" : tab;
-  const tabs = [["overview", "Overview", "", "layout-dashboard"], ...types.map(t => [t.slug, t.name, t.rows.length, t.icon]), ["documents", "Documents", d.documents.length, "file-text"], ["files", "Files", d.files.length, "folder"], ["diagram", "Network diagram", "", "router"]];
-  const head = (isClient() ? "" : `<div class="callout">${ic("eye")}<div>This is what ${esc(d.org.name)} sees in the client portal. <a href="#/org/${oid}">Back to the organization</a></div></div>`) +
-    pageHead({ title: esc(d.org.name), icon: "building-2", sub: "IT documentation" }) + `<div class="tabs">${tabs.map(([k, l, n, i]) => `<a href="${base}${k}" class="${on === k ? "on" : ""}">${ic(i, "sm")}${esc(l)}${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`).join("")}</div>`;
+  const tabs = [["overview", T("Overview"), "", "layout-dashboard"], ...types.map(t => [t.slug, t.name, t.rows.length, t.icon]), ["documents", T("Documents"), d.documents.length, "file-text"], ["files", T("Files"), d.files.length, "folder"], ["diagram", T("Network diagram"), "", "router"]];
+  const head = (isClient() ? "" : `<div class="callout">${ic("eye")}<div>${T("This is what")} ${esc(d.org.name)} ${T("sees in the client portal.")} <a href="#/org/${oid}">${T("Back to the organization")}</a></div></div>`) +
+    pageHead({ title: esc(d.org.name), icon: "building-2", sub: T("IT documentation") }) + `<div class="tabs">${tabs.map(([k, l, n, i]) => `<a href="${base}${k}" class="${on === k ? "on" : ""}">${ic(i, "sm")}${esc(l)}${n !== "" ? `<span class="n">${n}</span>` : ""}</a>`).join("")}</div>`;
   const files = list => list.length ? thumbs(list, href) + `<table>${list.map(f => `<tr><td><a href="${href(f)}" target="_blank" rel="noopener"><b>${esc(f.name)}</b></a></td><td class="num muted small nowrap">${fileSize(f.size)} · ${fmtD(f.created)}</td></tr>`).join("")}</table>` : "";
-  const its = (kind, id) => { const l = d.files.filter(f => f.kind === kind && f.obj_id === id); return l.length ? '<div style="height:16px"></div>' + card("Files", files(l), { flush: true }) : ""; };
-  const docs = d.documents.length ? `<table>${d.documents.map(x => `<tr class="click" data-href="${base}doc/${x.id}"><td><span class="cell-ic">${ic("file-text")}<b>${esc(x.title)}</b></span></td><td class="num muted small">Updated ${fmtD(x.updated)}</td></tr>`).join("")}</table>` : empty("No documents have been shared with you yet.", "file-text");
+  const its = (kind, id) => { const l = d.files.filter(f => f.kind === kind && f.obj_id === id); return l.length ? '<div style="height:16px"></div>' + card(T("Files"), files(l), { flush: true }) : ""; };
+  const docs = d.documents.length ? `<table>${d.documents.map(x => `<tr class="click" data-href="${base}doc/${x.id}"><td><span class="cell-ic">${ic("file-text")}<b>${esc(x.title)}</b></span></td><td class="num muted small">${T("Updated")} ${fmtD(x.updated)}</td></tr>`).join("")}</table>` : empty(T("No documents have been shared with you yet."), "file-text");
   if (rec) {
     const t = d.types.find(x => x.slug === rec.type), shown = t.fields.filter(f => rec.data[f.key] !== undefined);
-    return head + card(esc(rec.name), shown.length ? `<div class="fields">${shown.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, rec.data[f.key], {})}</div>`).join("")}</div>` : empty("No details recorded."), { flush: true, actions: btn("Print", "print", "", "sm", "printer") }) + its("record", rec.id);
+    return head + card(esc(rec.name), shown.length ? `<div class="fields">${shown.map(f => `<div class="k">${esc(f.label)}</div><div>${cell(f, rec.data[f.key], {})}</div>`).join("")}</div>` : empty(T("No details recorded.")), { flush: true, actions: btn(T("Print"), "print", "", "sm", "printer") }) + its("record", rec.id);
   }
   if (tab === "doc") {
     const x = await GET(`/api/portal/documents/${+item}${q}`);
-    return head + card(esc(x.title), `<div class="md-body" style="padding:8px 12px${accent(x.letterhead)}">${letterhead(x.letterhead)}${md(x.body)}</div>`, { meta: `Updated ${fmtD(x.updated)}`, actions: btn("Print or save as PDF", "printDoc", "", "sm", "printer") }) + its("document", x.id);
+    return head + card(esc(x.title), `<div class="md-body" style="padding:8px 12px${accent(x.letterhead)}">${letterhead(x.letterhead)}${md(x.body)}</div>`, { meta: `${T("Updated")} ${fmtD(x.updated)}`, actions: btn(T("Print or save as PDF"), "printDoc", "", "sm", "printer") }) + its("document", x.id);
   }
   if (tab === "documents") return head + card("", docs, { flush: true });
-  if (tab === "files") return head + card("", files(d.files) || empty("No files have been shared with you yet.", "folder"), { flush: true });
+  if (tab === "files") return head + card("", files(d.files) || empty(T("No files have been shared with you yet."), "folder"), { flush: true });
   if (tab === "diagram") return head + diagramView(await GET("/api/portal/diagram" + q), recHref);
   const t = types.find(x => x.slug === tab);
   if (t) {
     const cols = t.fields.filter(f => f.list).slice(0, 6);
-    return head + `<div class="toolbar"><input placeholder="Filter ${esc(t.name.toLowerCase())}" data-init="filter"></div>` + card("", `<table class="filterable"><tr><th>Name</th>${cols.map(f => `<th>${esc(f.label)}</th>`).join("")}</tr>${t.rows.map(r => `<tr class="click" data-href="${recHref(r)}"><td><b>${esc(r.name)}</b></td>${cols.map(f => `<td>${cell(f, r.data[f.key], {})}</td>`).join("")}</tr>`).join("")}</table>`, { flush: true });
+    return head + `<div class="toolbar"><input placeholder="${T("Filter {0}", esc(t.name.toLowerCase()))}" data-init="filter"></div>` + card("", `<table class="filterable"><tr><th>${T("Name")}</th>${cols.map(f => `<th>${esc(f.label)}</th>`).join("")}</tr>${t.rows.map(r => `<tr class="click" data-href="${recHref(r)}"><td><b>${esc(r.name)}</b></td>${cols.map(f => `<td>${cell(f, r.data[f.key], {})}</td>`).join("")}</tr>`).join("")}</table>`, { flush: true });
   }
   return head + (types.length ? `<div class="stats">${types.map(x => `<a class="stat" href="${base}${x.slug}"><div class="l">${ic(x.icon, "sm")}${esc(x.name)}</div><div class="n">${x.rows.length}</div></a>`).join("")}</div>` : "") +
-    `<div class="grid g2">${card("Documents", docs, { flush: true })}${card("Files", files(d.files) || empty("No files have been shared with you yet.", "folder"), { flush: true })}</div>`;
+    `<div class="grid g2">${card(T("Documents"), docs, { flush: true })}${card(T("Files"), files(d.files) || empty(T("No files have been shared with you yet."), "folder"), { flush: true })}</div>`;
 }
 
 /* ---------- sign-in and portal settings */
 async function accessPage() {
-  const [s, types] = await Promise.all([GET("/api/sso"), GET("/api/portal-settings")]), url = s.app_url || location.origin;
-  return `<div class="grid g2">${card("Single sign-on", `<form data-form="sso"><p class="muted" style="margin-top:0">Sign in with Microsoft Entra ID, Keycloak or another OpenID Connect provider. Passwords keep working too.</p>
-    <label class="check" style="margin-bottom:14px"><input type="checkbox" name="enabled" ${s.enabled ? "checked" : ""}> <b>Allow single sign-on</b></label>
-    <div class="formgrid"><div class="f wide"><label>Issuer address</label><input name="issuer" value="${esc(s.issuer)}" spellcheck="false" placeholder="https://login.microsoftonline.com/<tenant-id>/v2.0"><div class="hint">For Keycloak: https://keycloak.example.com/realms/your-realm</div></div>
-    <div class="f"><label>Client ID</label><input name="client_id" value="${esc(s.client_id)}" autocomplete="off" spellcheck="false"></div>
-    <div class="f"><label>Client secret</label><input name="client_secret" type="password" autocomplete="new-password" placeholder="${s.saved ? "Saved. Leave blank to keep it" : ""}"></div>
-    <div class="f"><label>Address of RhinoDocs</label><input name="app_url" data-init="ssoUrl" value="${esc(url)}" spellcheck="false"></div>
-    <div class="f"><label>Button text</label><input name="label" maxlength="40" value="${esc(s.label)}" placeholder="e.g. Microsoft"></div>
-    <div class="f wide"><label>Redirect address to enter at the provider</label><div class="secret" style="display:block;word-break:break-all;padding:8px 12px" id="sso-cb"></div></div></div>
-    <label class="check"><input type="checkbox" name="create_users" ${s.create_users ? "checked" : ""}> Create an account for anyone the provider lets in</label>
-    <p class="small muted">New accounts can see every organization, so limit who can use the app at the provider first. When this is off, people need an account here with the same email.</p>
-    <div class="f" style="max-width:240px"><label>Role for new accounts</label><select name="role">${[["viewer", "Viewer"], ["editor", "Editor"]].map(([v, l]) => `<option value="${v}" ${v === s.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-    <p class="small muted">Single sign-on doesn't ask for a RhinoDocs authenticator code. Require multi-factor sign-in at the provider.</p>
-    <button class="btn primary">Save single sign-on</button></form>`, { actions: s.enabled ? '<span class="badge ok">On</span>' : '<span class="badge">Off</span>' })}
-  ${card("Client portal", `<form data-form="portalTypes"><p class="muted" style="margin-top:0">Add a user with the <b>Client</b> role to give a customer read-only access to their own organization. Choose what clients can see:</p>
-    ${types.map(t => `<label class="check" style="align-items:flex-start;margin-bottom:9px"><input type="checkbox" value="${esc(t.slug)}" ${t.shown ? "checked" : ""}><span><b>${esc(t.name)}</b><br><span class="small muted">${esc(t.fields.join(", ") || "Name only")}</span></span></label>`).join("")}
-    <p class="small muted">Documents and files appear only when marked as shared. Passwords, notes, tags, tickets and the knowledge base never appear.</p><button class="btn primary">Save portal</button></form>`)}</div>`;
+  const [s, types, lang] = await Promise.all([GET("/api/sso"), GET("/api/portal-settings"), GET("/api/language")]), url = s.app_url || location.origin;
+  return `<div class="grid g2">${card(T("Single sign-on"), `<form data-form="sso"><p class="muted" style="margin-top:0">${T("Sign in with Microsoft Entra ID, Keycloak or another OpenID Connect provider. Passwords keep working too.")}</p>
+    <label class="check" style="margin-bottom:14px"><input type="checkbox" name="enabled" ${s.enabled ? "checked" : ""}> <b>${T("Allow single sign-on")}</b></label>
+    <div class="formgrid"><div class="f wide"><label>${T("Issuer address")}</label><input name="issuer" value="${esc(s.issuer)}" spellcheck="false" placeholder="https://login.microsoftonline.com/<tenant-id>/v2.0"><div class="hint">${T("For Keycloak: https://keycloak.example.com/realms/your-realm")}</div></div>
+    <div class="f"><label>${T("Client ID")}</label><input name="client_id" value="${esc(s.client_id)}" autocomplete="off" spellcheck="false"></div>
+    <div class="f"><label>${T("Client secret")}</label><input name="client_secret" type="password" autocomplete="new-password" placeholder="${s.saved ? T("Saved. Leave blank to keep it") : ""}"></div>
+    <div class="f"><label>${T("Address of RhinoDocs")}</label><input name="app_url" data-init="ssoUrl" value="${esc(url)}" spellcheck="false"></div>
+    <div class="f"><label>${T("Button text")}</label><input name="label" maxlength="40" value="${esc(s.label)}" placeholder="${T("e.g. Microsoft")}"></div>
+    <div class="f wide"><label>${T("Redirect address to enter at the provider")}</label><div class="secret" style="display:block;word-break:break-all;padding:8px 12px" id="sso-cb"></div></div></div>
+    <label class="check"><input type="checkbox" name="create_users" ${s.create_users ? "checked" : ""}> ${T("Create an account for anyone the provider lets in")}</label>
+    <p class="small muted">${T("New accounts can see every organization, so limit who can use the app at the provider first. When this is off, people need an account here with the same email.")}</p>
+    <div class="f" style="max-width:240px"><label>${T("Role for new accounts")}</label><select name="role">${[["viewer", T("Viewer")], ["editor", T("Editor")]].map(([v, l]) => `<option value="${v}" ${v === s.role ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+    <p class="small muted">${T("Single sign-on doesn't ask for a RhinoDocs authenticator code. Require multi-factor sign-in at the provider.")}</p>
+    <button class="btn primary">${T("Save single sign-on")}</button></form>`, { actions: s.enabled ? `<span class="badge ok">${T("On")}</span>` : `<span class="badge">${T("Off")}</span>` })}
+  ${card(T("Client portal"), `<form data-form="portalTypes"><p class="muted" style="margin-top:0">${T("Add a user with the")} <b>${T("Client")}</b> ${T("role to give a customer read-only access to their own organization. Choose what clients can see:")}</p>
+    ${types.map(t => `<label class="check" style="align-items:flex-start;margin-bottom:9px"><input type="checkbox" value="${esc(t.slug)}" ${t.shown ? "checked" : ""}><span><b>${esc(label(t.name))}</b><br><span class="small muted">${esc(t.fields.map(label).join(", ") || T("Name only"))}</span></span></label>`).join("")}
+    <p class="small muted">${T("Documents and files appear only when marked as shared. Passwords, notes, tags, tickets and the knowledge base never appear.")}</p><button class="btn primary">${T("Save portal")}</button></form>`)}
+  ${card(T("Default language"), `<form data-form="appLang"><p class="muted" style="margin-top:0">${T("Used for the sign-in page, letters, checklists, the handbook and alerts. Each person can choose another language for their screens under Account. Documents and checklists that already exist don't change.")}</p><div class="f" style="max-width:240px"><label>${T("Language")}</label>${langSelect(lang.language)}</div><button class="btn primary">${T("Save language")}</button></form>`)}</div>`;
 }
+F.appLang = async (f, d) => { await PUT("/api/language", { language: d.language }); toast(T("Language saved")); if (d.language !== document.documentElement.lang) setLang(d.language); };
 INIT.ssoUrl = el => { const upd = () => $("#sso-cb").textContent = el.value.trim().replace(/\/+$/, "") + "/api/auth/sso/callback"; el.addEventListener("input", upd); upd(); };
-F.sso = async (f, d) => { await PUT("/api/sso", d); toast("Single sign-on saved"); route(); };
-F.portalTypes = async f => { await PUT("/api/portal-settings", { types: [...f.querySelectorAll("input:checked")].map(x => x.value) }); toast("Portal saved"); };
-A.ssoUnlink = async el => { if (!confirm(`Unlink ${el.dataset.email} from single sign-on? The next person who signs in at the provider with this email address gets this account.`)) return; await DEL(`/api/users/${el.dataset.id}/sso`); toast("Unlinked"); route(); };
+F.sso = async (f, d) => { await PUT("/api/sso", d); toast(T("Single sign-on saved")); route(); };
+F.portalTypes = async f => { await PUT("/api/portal-settings", { types: [...f.querySelectorAll("input:checked")].map(x => x.value) }); toast(T("Portal saved")); };
+A.ssoUnlink = async el => { if (!confirm(T("Unlink {0} from single sign-on? The next person who signs in at the provider with this email address gets this account.", el.dataset.email))) return; await DEL(`/api/users/${el.dataset.id}/sso`); toast(T("Unlinked")); route(); };
 INIT.userRole = el => { const upd = () => { const c = el.value === "client", o = $("#user-org"); o.hidden = !c; o.querySelector("select").required = c; }; el.addEventListener("change", upd); upd(); };
 
 boot();

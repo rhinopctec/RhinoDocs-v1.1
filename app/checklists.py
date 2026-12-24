@@ -9,6 +9,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import select
 
+from . import language, spanish
 from .core import (Checklist, ChecklistTask, ClientAccess, Connection, Document, Password, SharedDocument,
                    User, get_setting)
 
@@ -113,8 +114,17 @@ def parse(text):
     return out
 
 
+def built_in(db, kind):
+    return (spanish.CHECKLISTS if language.current(db) == "es" else BUILT_IN)[kind]
+
+
 def template(db, kind):
-    return (get_setting(db, "checklist_templates") or {}).get(kind) or BUILT_IN[kind]
+    return (get_setting(db, "checklist_templates") or {}).get(kind) or built_in(db, kind)
+
+
+def folder(lang, kind):
+    """The folder for generated documents."""
+    return (spanish.KINDS if lang == "es" else KINDS)[kind]
 
 
 def tasks_of(db, cid):
@@ -170,12 +180,12 @@ def still_open(db, org_id):
 def overdue(db, orgs):
     """For alerts: (key, text) for each overdue task."""
     names = {u.id: u.name or u.email for u in db.scalars(select(User))}
-    out = []
+    out, lang = [], language.current(db)
     for c in db.scalars(select(Checklist).where(Checklist.finished == None)):  # noqa: E711
         for t in tasks_of(db, c.id):
             if is_overdue(t):
                 who = names.get(t.owner_id or c.owner_id)
-                out.append((f"task:{t.id}:{t.due}", f"{orgs.get(c.org_id, '')} {c.kind}: {t.title} - was due {t.due}" + (f" ({who})" if who else "")))
+                out.append((f"task:{t.id}:{t.due}", f"{orgs.get(c.org_id, '')} {language.word(lang, c.kind)}: {t.title} - {language.word(lang, 'was due')} {t.due}" + (f" ({who})" if who else "")))
     return out
 
 

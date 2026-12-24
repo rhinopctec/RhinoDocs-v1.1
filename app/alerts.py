@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from sqlalchemy import select
 
-from . import checklists
+from . import checklists, language
 from .core import (APP_NAME, EXPIRY_WARN_DAYS, Connection, ExternalLink, Organization, Password, Record,
                    RecordType, get_setting, put_setting, utcnow)
 
@@ -66,40 +66,44 @@ def _stage(left):
 
 def collect(db, cfg):
     """Everything worth mentioning now: (section, key, stage, text)."""
-    out = []
+    out, lang = [], language.current(db)
+
+    def say(text, *values):
+        return language.word(lang, text, *values)
     orgs = {o.id: o.name for o in db.scalars(select(Organization))}
     if cfg["expirations"]:
         for e in expirations(db, days=int(cfg["days"])):
             n = e["days_left"]
-            when = f"expired {-n} day{'s' * (n != -1)} ago" if n < 0 else "expires today" if n == 0 else f"expires in {n} day{'s' * (n != 1)}"
-            out.append(("Expiring", f"exp:{e['record_id']}:{e['field']}:{e['date']}", _stage(n),
-                        f"{e['org_name']}: {e['name']} - {e['field']} {when} ({e['date']})"))
+            when = (say("expires today") if n == 0 else say("expires in 1 day") if n == 1 else say("expired 1 day ago") if n == -1
+                    else say("expires in {0} days", n) if n > 0 else say("expired {0} days ago", -n))
+            out.append((say("Expiring"), f"exp:{e['record_id']}:{e['field']}:{e['date']}", _stage(n),
+                        f"{e['org_name']}: {e['name']} - {language.field(lang, e['field'])}{':' if lang == 'es' else ''} {when} ({e['date']})"))
     if cfg["rotations"]:
         for p in db.scalars(select(Password).where(Password.rotate_days > 0)):
             due = (p.rotated_at + timedelta(days=p.rotate_days)).date()
             if due < date.today():
-                out.append(("Passwords due for rotation", f"pw:{p.id}:{due}", "due", f"{orgs.get(p.org_id, '')}: {p.name} - due {due}"))
+                out.append((say("Passwords due for rotation"), f"pw:{p.id}:{due}", "due", f"{orgs.get(p.org_id, '')}: {p.name} - {say('due')} {due}"))
     conns = {c.id: c for c in db.scalars(select(Connection))}
     if cfg["sync_failures"]:
         for c in conns.values():
             if c.failing_since:
-                out.append(("Integrations not syncing", f"sync:{c.id}:{c.failing_since.isoformat()}", "failing", f"{c.name} - {c.last_error}"))
+                out.append((say("Integrations not syncing"), f"sync:{c.id}:{c.failing_since.isoformat()}", "failing", f"{c.name} - {language.message(lang, c.last_error)}"))
         env = get_setting(db, "env_sync") or {}
         for k, name in (("snipeit", "Snipe-IT"), ("tacticalrmm", "TacticalRMM")):
             s = env.get(k) or {}
             if s.get("error"):
-                out.append(("Integrations not syncing", f"sync:{k}:{s.get('failing_since')}", "failing", f"{name} - {s['error']}"))
+                out.append((say("Integrations not syncing"), f"sync:{k}:{s.get('failing_since')}", "failing", f"{name} - {language.message(lang, s['error'])}"))
     if cfg["backups"]:
         backup = db.scalar(select(RecordType.id).where(RecordType.slug == "backup"))
         for link, r in db.execute(select(ExternalLink, Record).join(Record, Record.id == ExternalLink.obj_id)
                                   .where(ExternalLink.kind == "record", ExternalLink.state == "bad", Record.type_id == backup)):
-            out.append(("Backup problems", f"bak:{link.id}", "bad", f"{orgs.get(r.org_id, '')}: {r.name} - {link.detail}"))
+            out.append((say("Backup problems"), f"bak:{link.id}", "bad", f"{orgs.get(r.org_id, '')}: {r.name} - {language.message(lang, link.detail)}"))
     if cfg["checklists"]:
-        out += [("Onboarding and offboarding", key, "overdue", text) for key, text in checklists.overdue(db, orgs)]
+        out += [(say("Onboarding and offboarding"), key, "overdue", text) for key, text in checklists.overdue(db, orgs)]
     return out
 
 
-def _text(items, cfg, title):
+def _text(items, cfg, title, lang):
     lines, section = [title, ""], None
     for s, _, _, text in items[:100]:
         if s != section:
@@ -107,9 +111,9 @@ def _text(items, cfg, title):
             section = s
         lines.append(f"- {text}")
     if len(items) > 100:
-        lines += ["", f"And {len(items) - 100} more."]
+        lines += ["", language.word(lang, "And {0} more.", len(items) - 100)]
     if cfg["app_url"]:
-        lines += ["", f"Open {APP_NAME}: {cfg['app_url']}"]
+        lines += ["", f"{language.word(lang, 'Open')} {APP_NAME}: {cfg['app_url']}"]
     return "\n".join(lines)
 
 
@@ -193,9 +197,11 @@ def tick(db):
     weekly = cfg["weekly"] and now.weekday() == 0
     new = items if weekly else [i for i in items if known.get(i[1]) != i[2]]
     if new:
-        n = len(new)
-        subject = f"{APP_NAME}: {'weekly summary' if weekly else f'{n} item' + 's' * (n != 1) + (' needs attention' if n == 1 else ' need attention')}"
-        res = send(cfg, subject, _text(new, cfg, subject))
+        n, lang = len(new), language.current(db)
+        about = (language.word(lang, "weekly summary") if weekly else language.word(lang, "1 item needs attention") if n == 1
+                 else language.word(lang, "{0} items need attention", n))
+        subject = f"{APP_NAME}: {about}"
+        res = send(cfg, subject, _text(new, cfg, subject, lang))
         st["errors"] = {k: v for k, v in res.items() if v}
         if all(res.values()):  # nothing got through, so try again in an hour
             st["retry"] = (utcnow() + timedelta(hours=1)).isoformat()

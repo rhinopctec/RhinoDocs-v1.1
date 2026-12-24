@@ -7,7 +7,9 @@
 # Optional settings:
 #   RHINODOCS_DIR    install folder (default: ~/docker/rhinodocs)
 #   RHINODOCS_PORT   port to browse to (default: 8890)
+#   RHINODOCS_LANGUAGE   en or es, for a new install (default: en)
 #   e.g.  curl -fsSL <url> | RHINODOCS_PORT=8891 bash
+#   Para instalar en español:  curl -fsSL <url> | RHINODOCS_LANGUAGE=es bash
 set -euo pipefail
 
 REPO_URL="https://github.com/rhinopctec/RhinoDocs-v1.1.git"
@@ -20,7 +22,7 @@ die()  { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1 | tr -d '\r'; }
 
 main() {
-  local dir="${RHINODOCS_DIR:-$HOME/docker/rhinodocs}" port="${RHINODOCS_PORT:-}"
+  local dir="${RHINODOCS_DIR:-$HOME/docker/rhinodocs}" port="${RHINODOCS_PORT:-}" lang="${RHINODOCS_LANGUAGE:-}"
   local running="" owner="" host_ip="" healthy="" self=""
 
   # --- Checks -------------------------------------------------------------
@@ -32,6 +34,7 @@ main() {
   if [ -n "$port" ]; then
     [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || die "RHINODOCS_PORT must be a number from 1 to 65535."
   fi
+  case "$lang" in ""|en|es) ;; *) die "RHINODOCS_LANGUAGE must be en or es." ;; esac
 
   # Run from inside a copy of the project: install that copy
   self="${BASH_SOURCE[0]:-}"
@@ -100,6 +103,13 @@ Put your original .env (with its vault key) back in that folder, then run this a
       sed -i "s/^RHINODOCS_PORT=.*/RHINODOCS_PORT=$port/" .env
     else
       printf '\nRHINODOCS_PORT=%s\n' "$port" >> .env
+    fi
+  fi
+  if [ -n "$lang" ]; then
+    if grep -q '^RHINODOCS_LANGUAGE=' .env; then
+      sed -i "s/^RHINODOCS_LANGUAGE=.*/RHINODOCS_LANGUAGE=$lang/" .env
+    else
+      printf '\nRHINODOCS_LANGUAGE=%s\n' "$lang" >> .env
     fi
   fi
   port="$(env_value RHINODOCS_PORT)"

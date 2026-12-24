@@ -9,7 +9,7 @@ from datetime import date
 
 from sqlalchemy import select
 
-from . import checklists
+from . import checklists, language, spanish
 from .core import Document, Organization, Password, Record, RecordType, User, get_setting
 
 COMPANY = {"name": "Company name", "address": "Address", "phone": "Support phone", "email": "Support email", "website": "Website"}
@@ -298,9 +298,10 @@ Once everything above is complete, {{company}} no longer has access to the syste
 
 
 def templates(db):
-    """Built-in templates, with any changes and additions made here."""
+    """Built-in templates in the default language, with any changes and additions made here."""
     own = get_setting(db, "paperwork") or {}
-    out = [{"slug": s, "kind": k, "name": n, "body": b, "builtin": True, "changed": False} for s, (k, n, b) in BUILT_IN.items() if s not in own]
+    built_in = spanish.LETTERS if language.current(db) == "es" else BUILT_IN
+    out = [{"slug": s, "kind": k, "name": n, "body": b, "builtin": True, "changed": False} for s, (k, n, b) in built_in.items() if s not in own]
     out += [{"slug": s, "builtin": s in BUILT_IN, "changed": s in BUILT_IN} | {x: t[x] for x in ("kind", "name", "body")} for s, t in own.items()]
     order = list(BUILT_IN)
     return sorted(out, key=lambda t: (t["kind"] != "onboarding", order.index(t["slug"]) if t["slug"] in order else 99, t["name"].lower()))
@@ -323,24 +324,28 @@ def letterhead(db):
     return company(db) | {"logo": own.get("logo") or LOGO, "color": own.get("color") or COLOR, "own_logo": bool(own.get("logo"))}
 
 
-def day(iso):
-    d = date.fromisoformat(iso)
-    return f"{d:%B} {d.day}, {d.year}"
-
 
 def _cell(v):
     """One line, with nothing that would end the table cell or start a tag."""
     return re.sub(r"\s+", " ", str(v if v not in (None, False) else "")).strip().replace("\\", "\\\\").replace("|", "\\|").replace("<", "&lt;")
 
 
-def table(head, rows):
+def _table(lang, head, rows):
     if not rows:
-        return "None recorded."
-    return "\n".join(["| " + " | ".join(head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(_cell, r)) + " |" for r in rows)])
+        return language.word(lang, "None recorded.")
+    return "\n".join(["| " + " | ".join(language.word(lang, h) for h in head) + " |", "|" + "---|" * len(head), *("| " + " | ".join(map(_cell, r)) + " |" for r in rows)])
 
 
 def values(db, c):
     """Everything a template can use, for one checklist."""
+    lang = language.current(db)
+
+    def day(iso):
+        return language.day(lang, date.fromisoformat(iso))
+
+    def table(head, rows):
+        return _table(lang, head, rows)
+
     org, tasks = db.get(Organization, c.org_id), checklists.tasks_of(db, c.id)
     slugs = {t.id: t.slug for t in db.scalars(select(RecordType))}
     recs = {}
@@ -356,7 +361,7 @@ def values(db, c):
     lead, firm = db.get(User, c.owner_id) if c.owner_id else None, company(db)
     phases = {}
     for t in tasks:
-        phases.setdefault(t.section or "Other tasks", []).extend([t.due] if t.due else [])
+        phases.setdefault(t.section or language.word(lang, "Other tasks"), []).extend([t.due] if t.due else [])
     devices = [[n, d.get("kind"), " ".join(filter(None, [d.get("manufacturer"), d.get("model")])), d.get("serial"), d.get("ip"), d.get("os")]
                for n, d in recs.get("configuration", []) if d.get("status") != "Retired"]
     plain = {
@@ -368,7 +373,7 @@ def values(db, c):
     finished = [t for t in tasks if t.state == "done"]
     return {k: _cell(v) for k, v in plain.items()}, {
         "schedule": table(["Phase", "From", "To"], [[n, day(min(d)) if d else "", day(max(d)) if d else ""] for n, d in phases.items()]),
-        "tasks": table(["Task", "Due", "Status"], [[t.title, t.due, {"open": "To do", "done": "Done", "skipped": "Not needed"}[t.state]] for t in tasks]),
+        "tasks": table(["Task", "Due", "Status"], [[t.title, t.due, language.word(lang, {"open": "To do", "done": "Done", "skipped": "Not needed"}[t.state])] for t in tasks]),
         "done_tasks": table(["Task", "Completed", "By"], [[t.title, t.done_at.date().isoformat() if t.done_at else "", t.done_by] for t in finished]),
         "open_tasks": table(["Task", "Due"], [[t.title, t.due] for t in tasks if t.state == "open"]),
         "contacts": table(["Name", "Title", "Email", "Phone", "Mobile"], rows("contact", "title", "email", "phone", "mobile")),
@@ -387,7 +392,7 @@ def values(db, c):
 def generate(db, c, t):
     """Returns (Document, what was missing). Values are put in once, so text in a record can't act as a placeholder."""
     plain, tables = values(db, c)
-    missing = []
+    missing, lang = [], language.current(db)
 
     def put(m):
         k = m.group(1)
@@ -395,11 +400,11 @@ def generate(db, c, t):
             return tables[k]
         if k in plain and plain[k]:
             return plain[k]
-        label = PLACEHOLDERS.get(k, k)
+        label = language.message(lang, PLACEHOLDERS.get(k, k))
         if label not in missing:
             missing.append(label)
         return f"[{label}]"
     body = re.sub(r"\{\{\s*(.*?)\s*\}\}", put, t["body"])
     org = db.get(Organization, c.org_id)
-    d = Document(org_id=c.org_id, title=f"{t['name']} - {org.name}"[:300], folder=checklists.KINDS[c.kind], body=body)
+    d = Document(org_id=c.org_id, title=f"{t['name']} - {org.name}"[:300], folder=checklists.folder(lang, c.kind), body=body)
     return d, missing
