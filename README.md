@@ -2,6 +2,8 @@
 
 # RhinoDocs
 
+[Español](README.es.md)
+
 **IT documentation platform by RhinoPCTec** - track, find and know everything about an IT environment.
 Self-hosted, single Docker container, no license fees. It makes no outside calls unless you turn on an integration, alerts or single sign-on.
 
@@ -149,6 +151,15 @@ Each one is saved under the client's documents, where you can edit it, share it 
 
 To add the letterhead to any other document, open it and select **Add letterhead**. The authorization letter doesn't get one, because it comes from the client.
 
+## Languages
+
+RhinoDocs is available in English and Spanish.
+
+- **For everyone:** Choose the default under **Administration → Sign-in and portal → Default language**, or set `RHINODOCS_LANGUAGE=es` in `.env`. The choice in the app takes priority. It covers the sign-in page, letters, checklists, the handbook and alerts.
+- **For one person:** Choose a language under **Account**, or at the bottom of the sign-in page.
+
+What you typed is never translated, and existing documents and checklists keep their language. Templates and task lists you changed also stay as they are. API responses are in English.
+
 ## Integrations
 
 Go to **Administration → Integrations → Add integration**. **For step-by-step instructions for each service, see the [Integrations Guide](docs/INTEGRATIONS.md).** Each form says where to find the key it needs and which read-only role to use. Saved keys are encrypted with your vault key.
@@ -219,6 +230,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.7.0** - Spanish: screens, letters, checklists, alerts and handbook.
 - **1.6.1** - Browsers load the new version right after an update.
 - **1.6.0** - Your logo, color and contact details on generated documents.
 - **1.5.0** - Client onboarding and offboarding checklists, with a document generator.

@@ -2,9 +2,9 @@
 
 # RhinoDocs User Manual
 
-How to use RhinoDocs day to day: documenting clients, storing passwords, onboarding and offboarding, and sharing with customers. Written for version 1.6.
+How to use RhinoDocs day to day: documenting clients, storing passwords, onboarding and offboarding, and sharing with customers. Written for version 1.7.
 
-**[Download this manual as a PDF](RhinoDocs-User-Manual.pdf)**
+**[Download this manual as a PDF](RhinoDocs-User-Manual.pdf)** · [Español](MANUAL-DE-USUARIO.md)
 
 To install or update RhinoDocs, see the [Installation Guide](INSTALL.md). To connect other services, see the [Integrations Guide](INTEGRATIONS.md).
 
@@ -306,6 +306,7 @@ Select your name at the top right.
 
 - **Change password:** at least 10 characters.
 - **Authenticator app:** select **Set up authenticator**, scan the code with your phone, and enter the 6 digits. **Save the recovery codes** in your password manager. Each one works once if you lose your phone.
+- **Language:** choose English or Spanish for your screens on that device.
 - **API keys:** for scripts and automation. Copy a new key right away, because it's shown only once.
 
 ## 13. Administration
@@ -318,7 +319,7 @@ Only admins see this menu.
 | **Asset types** | Add your own types, such as cameras or phone systems |
 | **Integrations** | Connect services such as Microsoft 365, monitoring and backup |
 | **Alerts** | Set up a daily email, Teams or Slack message |
-| **Sign-in and portal** | Set up single sign-on, and choose what clients can see |
+| **Sign-in and portal** | Set up single sign-on, choose what clients can see, and set the default language |
 | **API keys** | See and revoke everyone's keys |
 | **Audit log** | See who signed in, viewed a password or changed something |
 | **Backup** | Download an export, and see how to schedule backups |

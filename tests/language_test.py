@@ -69,7 +69,7 @@ def section(name):
 
 
 text, fields = section("text"), section("fields")
-used = {json.loads(f'"{s}"') for s in re.findall(r'\bT\("((?:[^"\\]|\\.)*)"', app)}
+used = {json.loads(f'"{s}"') for s in re.findall(r'\bT\("((?:[^"\\]|\\.)*)"(?! \+)', app)}
 check("every text on the screens has Spanish", not used - text.keys(), sorted(used - text.keys()))
 bad = [k for k, v in (text | section("server")).items() if set(re.findall(r"\{(\d)", v)) - set(re.findall(r"\{(\d)", k))]
 check("translations use only the values they are given", not bad, bad)
@@ -97,10 +97,10 @@ check("other languages are refused", api("PUT", "/api/language", {"language": "f
 need("PUT", "/api/language", {"language": "es"})
 check("Spanish for everyone", 'lang="es"' in page() and 'lang="en"' in page("rd-lang=en"))
 
-target = date.today() + timedelta(days=5)
+target, c = date.today() + timedelta(days=5), None
 for kind, first, title in (("onboarding", "Obtener el contrato de servicio firmado", "Carta de bienvenida"),
                            ("offboarding", "Obtener la cancelación por escrito y confirmar el último día", "Carta de confirmación de baja")):
-    c = need("POST", "/api/checklists", {"kind": kind, "org_name": f"Prueba {kind}", "target": target.isoformat()})
+    c = need("POST", "/api/checklists", {"kind": kind, "target": target.isoformat()} | ({"org_id": c["org_id"]} if c else {"org_name": "Prueba"}))
     check(f"{kind} tasks are in Spanish", any(t["title"] == first for t in c["tasks"]), c["tasks"][:2])
     templates = [t for t in need("GET", "/api/paperwork")["templates"] if t["kind"] == kind]
     check(f"{kind} templates are in Spanish", templates and templates[0]["name"] == title, [t["name"] for t in templates])
