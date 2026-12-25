@@ -6,7 +6,7 @@ Cómo usar RhinoDocs en el día a día: documentar clientes, guardar contraseña
 
 **[Descargar este manual en PDF](RhinoDocs-Manual-de-Usuario.pdf)** · [English](USER-MANUAL.md)
 
-Para instalar o actualizar RhinoDocs, consulte la [guía rápida en español](../README.es.md). Las guías detalladas de [instalación](INSTALL.md) e [integraciones](INTEGRATIONS.md) están en inglés.
+Para instalar o actualizar RhinoDocs, consulte la [guía de instalación](INSTALACION.md). Para conectar otros servicios, consulte la [guía de integraciones](INTEGRACIONES.md).
 
 ## Contenido
 
@@ -335,9 +335,9 @@ Solo los administradores ven este menú.
 
 **Para configurar las alertas:** elija qué enviar y cuándo, introduzca su servidor de correo o webhook y seleccione **Guardar alertas**. Luego seleccione **Enviar mensaje de prueba** para comprobar que llega.
 
-**Las integraciones** solo leen de otros servicios y nunca los modifican. Una sincronización nunca reemplaza lo que usted escribió. Los pasos de cada servicio están en la [guía de integraciones](INTEGRATIONS.md), en inglés.
+**Las integraciones** solo leen de otros servicios y nunca los modifican. Una sincronización nunca reemplaza lo que usted escribió. Los pasos de cada servicio están en la [guía de integraciones](INTEGRACIONES.md).
 
-**Copias de seguridad:** prográmelas en el servidor como se explica en la [guía de instalación](INSTALL.md), en inglés. Guarde la clave de cifrado en otro lugar. Sin ella no se pueden leer las contraseñas de una copia.
+**Copias de seguridad:** prográmelas en el servidor como se explica en la [guía de instalación](INSTALACION.md). Guarde la clave de cifrado en otro lugar. Sin ella no se pueden leer las contraseñas de una copia.
 
 ## 14. Revisiones periódicas
 
@@ -363,7 +363,7 @@ Solo los administradores ven este menú.
 | **Una carta sale en inglés** | Cambie el **Idioma predeterminado** en Administración y genérela de nuevo. Las plantillas que usted modificó conservan su texto |
 | **Una carta tiene otro logotipo** | Un administrador puede cambiarlo en **Altas y bajas → Plantillas de documentos → Imagen de marca** |
 | **El cliente no ve un documento** | Ábralo y seleccione **Compartir con el cliente**. Compruébelo con **Ver portal** |
-| **Una integración muestra Error** | Lea el mensaje que aparece al lado y consulte la [guía de integraciones](INTEGRATIONS.md) |
+| **Una integración muestra Error** | Lea el mensaje que aparece al lado y consulte la [guía de integraciones](INTEGRACIONES.md) |
 
 ---
 

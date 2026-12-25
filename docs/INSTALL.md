@@ -1,5 +1,7 @@
 # RhinoDocs Installation Guide
 
+[Español](INSTALACION.md)
+
 Anything in `<angle brackets>` is a value you replace with your own.
 
 ## Before you start

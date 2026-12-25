@@ -1,5 +1,7 @@
 # RhinoDocs Integrations Guide
 
+[Español](INTEGRACIONES.md)
+
 How to connect each service, step by step. RhinoDocs only reads from these services and never changes them.
 
 Menu names come from each vendor's documentation and can differ slightly between versions.

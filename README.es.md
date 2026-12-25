@@ -43,7 +43,8 @@ Lo que usted escribió no se traduce, y los documentos y listas que ya existen n
 ## Guías
 
 - **[Manual de usuario](docs/MANUAL-DE-USUARIO.md)**, también en [PDF](docs/RhinoDocs-Manual-de-Usuario.pdf)
-- [Guía de instalación](docs/INSTALL.md) y [guía de integraciones](docs/INTEGRATIONS.md), en inglés
+- **[Guía de instalación](docs/INSTALACION.md)**, con copias de seguridad, inicio de sesión único y solución de problemas
+- **[Guía de integraciones](docs/INTEGRACIONES.md)**, con los pasos de cada servicio
 
 Las cartas y formularios son puntos de partida generales. Pida a un abogado de su país que revise los que vaya a usar como acuerdo, y consulte las normas locales de protección de datos.
 
