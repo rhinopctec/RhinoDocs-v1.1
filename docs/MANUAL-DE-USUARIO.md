@@ -2,7 +2,7 @@
 
 # Manual de usuario de RhinoDocs
 
-Cómo usar RhinoDocs en el día a día: documentar clientes, guardar contraseñas, gestionar altas y bajas, y compartir información con los clientes. Escrito para la versión 1.7.
+Cómo usar RhinoDocs en el día a día: documentar clientes, guardar contraseñas, llevar proyectos, gestionar altas y bajas, y compartir información con los clientes. Escrito para la versión 1.8.
 
 **[Descargar este manual en PDF](RhinoDocs-Manual-de-Usuario.pdf)** · [English](USER-MANUAL.md)
 
@@ -20,11 +20,12 @@ Para instalar o actualizar RhinoDocs, consulte la [guía de instalación](INSTAL
 8. [Dar de alta a un cliente](#8-dar-de-alta-a-un-cliente)
 9. [Dar de baja a un cliente](#9-dar-de-baja-a-un-cliente)
 10. [Cartas, formularios e imagen de marca](#10-cartas-formularios-e-imagen-de-marca)
-11. [El portal de clientes](#11-el-portal-de-clientes)
-12. [Su cuenta y su idioma](#12-su-cuenta-y-su-idioma)
-13. [Administración](#13-administración)
-14. [Revisiones periódicas](#14-revisiones-periódicas)
-15. [Solución de problemas](#15-solución-de-problemas)
+11. [Proyectos](#11-proyectos)
+12. [El portal de clientes](#12-el-portal-de-clientes)
+13. [Su cuenta y su idioma](#13-su-cuenta-y-su-idioma)
+14. [Administración](#14-administración)
+15. [Revisiones periódicas](#15-revisiones-periódicas)
+16. [Solución de problemas](#16-solución-de-problemas)
 
 ## 1. Primeros pasos
 
@@ -55,6 +56,7 @@ Después de 8 intentos fallidos, espere 15 minutos antes de volver a intentarlo.
 | **Organizaciones** | Todos los clientes y su propia empresa |
 | **Base de conocimientos** | Procedimientos de su equipo, sin relación con un cliente |
 | **Contraseñas** | Contraseñas guardadas de todas las organizaciones |
+| **Proyectos** | Trabajos para clientes, sus propias tareas y plantillas de proyecto |
 | **Altas y bajas** | Listas de tareas y cartas para clientes que llegan o se van |
 | **Tipos de activos** | Un mismo tipo de elemento de todos los clientes, como los dominios |
 | **Administración** | Usuarios, integraciones, alertas y ajustes (solo administradores) |
@@ -70,7 +72,8 @@ Después de 8 intentos fallidos, espere 15 minutos antes de volver a intentarlo.
 | Ver todas las organizaciones | Sí | Sí | Sí | Solo la suya, en el portal |
 | Agregar y cambiar información | Sí | Sí | No | No |
 | Ver contraseñas guardadas | Sí | Sí | No | No |
-| Gestionar altas y bajas | Sí | Sí | Solo ver | No |
+| Gestionar proyectos, altas y bajas | Sí | Sí | Solo ver | No |
+| Eliminar un proyecto | Sí | No | No | No |
 | Eliminar una organización | Sí | No | No | No |
 | Cambiar plantillas e imagen de marca | Sí | No | No | No |
 | Usar Administración | Sí | No | No | No |
@@ -91,6 +94,7 @@ Las **notas rápidas** aparecen en la parte superior de la página del cliente. 
 
 - **Resumen:** la puntuación, lo que falta por corregir, las renovaciones y los tickets abiertos
 - **Altas y bajas:** las listas de tareas de este cliente
+- **Proyectos:** los proyectos de este cliente
 - **Configuraciones, Contactos, Ubicaciones, etc.:** los activos de este cliente
 - **Contraseñas, Documentos, Archivos:** todo lo guardado para este cliente
 - **Diagrama de red:** se dibuja con los enlaces entre elementos
@@ -280,7 +284,49 @@ Los documentos generados llevan el membrete automáticamente, excepto la carta d
 
 Los cambios se aplican a las listas y documentos que cree a partir de ese momento. Siempre puede volver a la versión incluida.
 
-## 11. El portal de clientes
+## 11. Proyectos
+
+Use un proyecto para cualquier trabajo con varios pasos, como una migración, un reemplazo de servidor o una mudanza de oficina. Para su trabajo interno, elija su propia empresa como cliente.
+
+### Crear un proyecto
+
+1. Vaya a **Proyectos** y seleccione **Nuevo proyecto**. También puede hacerlo desde la pestaña **Proyectos** en la página de un cliente.
+2. Elija el cliente y una plantilla, o deje **Proyecto vacío** para agregar sus propias tareas.
+3. Introduzca la **fecha de inicio**. Las fechas límite de la plantilla se cuentan desde ella.
+4. Deje vacía la **fecha límite** para usar la de la última tarea, o introduzca la que acordó con el cliente.
+5. Elija al responsable y seleccione **Crear proyecto**.
+
+Plantillas incluidas: migración a Microsoft 365, reemplazo de servidor, renovación de firewall o red, renovación de computadores y mudanza de oficina. Compare las fechas y tareas con lo que acordó con el cliente.
+
+![Un proyecto](manual/es/project.png)
+
+### Trabajar en el proyecto
+
+- **Marque la casilla** cuando una tarea esté hecha. **Seleccione el lápiz** para cambiar su fecha, asignarla, agregar notas o marcarla como **No aplica**.
+- **Si cambia la fecha de inicio,** seleccione **Editar**. Las fechas de las tareas pendientes se mueven con ella. La fecha límite del proyecto no se mueve, así que cámbiela ahí también si hace falta.
+
+**Cambie el estado** a la derecha:
+
+| Estado | Cuándo usarlo |
+|---|---|
+| **Planificado** | Está acordado, pero no ha empezado |
+| **En curso** | Está trabajando en él. También aparece en el panel |
+| **En pausa** | Está esperando algo. No se muestran ni se envían avisos de atraso |
+| **Completado** | Todas las tareas están hechas o marcadas como No aplica |
+| **Cancelado** | No se va a terminar, pero quiere conservar un registro |
+
+Los proyectos completados y cancelados pasan a **Cerrados** y no se pueden cambiar. Abra uno y seleccione **Reabrir** para continuar.
+
+**Mis tareas** muestra todas las tareas pendientes que tiene asignadas, de proyectos, altas y bajas. Una tarea sin asignar corresponde al responsable del proyecto. No incluye los proyectos en pausa.
+
+Los clientes no ven los proyectos en el portal.
+
+### Plantillas de proyecto (administradores)
+
+- **Cambiar o agregar una:** vaya a **Proyectos → Plantillas**. Cada línea es `días | tarea | detalles`. Los días se cuentan desde la fecha de inicio, así que `7` es una semana después.
+- **Reutilizar un proyecto:** ábralo y seleccione **Guardar como plantilla**. No incluye las notas ni los responsables. Antes, revise que las tareas no mencionen al cliente.
+
+## 12. El portal de clientes
 
 El portal da a un cliente acceso de solo lectura a su propia organización. No puede ver a otros clientes ni cambiar nada.
 
@@ -302,7 +348,7 @@ El portal da a un cliente acceso de solo lectura a su propia organización. No p
 
 **Para elegir qué tipos de activos ven los clientes (administradores):** vaya a **Administración → Acceso, portal e idioma**.
 
-## 12. Su cuenta y su idioma
+## 13. Su cuenta y su idioma
 
 Seleccione su nombre, arriba a la derecha.
 
@@ -311,7 +357,7 @@ Seleccione su nombre, arriba a la derecha.
 - **Aplicación de autenticación:** seleccione **Configurar autenticación**, escanee el código con su teléfono e introduzca los 6 dígitos. **Guarde los códigos de recuperación** en su gestor de contraseñas. Cada uno sirve una vez si pierde el teléfono.
 - **Claves de API:** para scripts y automatización. Copie la clave nueva de inmediato, porque se muestra una sola vez.
 
-## 13. Administración
+## 14. Administración
 
 Solo los administradores ven este menú.
 
@@ -339,16 +385,16 @@ Solo los administradores ven este menú.
 
 **Copias de seguridad:** prográmelas en el servidor como se explica en la [guía de instalación](INSTALACION.md). Guarde la clave de cifrado en otro lugar. Sin ella no se pueden leer las contraseñas de una copia.
 
-## 14. Revisiones periódicas
+## 15. Revisiones periódicas
 
 | Frecuencia | Qué hacer |
 |---|---|
-| **Cada día** | Mirar en el panel las tareas atrasadas y las renovaciones |
-| **Cada semana** | Avanzar con las altas y bajas en curso |
+| **Cada día** | Revisar **Proyectos → Mis tareas**, y en el panel las tareas atrasadas y las renovaciones |
+| **Cada semana** | Avanzar con los proyectos, altas y bajas en curso |
 | **Cada mes** | Mejorar los clientes con menor puntuación y cambiar las contraseñas atrasadas |
 | **Cada trimestre** | Revisar documentos, probar una restauración y comprobar quién tiene acceso en **Usuarios** |
 
-## 15. Solución de problemas
+## 16. Solución de problemas
 
 | Problema | Qué hacer |
 |---|---|

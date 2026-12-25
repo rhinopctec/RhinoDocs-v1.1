@@ -34,6 +34,7 @@ Lo que usted escribió no se traduce, y los documentos y listas que ya existen n
 
 - **Documentación de clientes:** equipos, contactos, redes, dominios, certificados, licencias, copias de seguridad y proveedores, con una puntuación que muestra lo que falta
 - **Contraseñas cifradas,** con registro de cada consulta y recordatorios de cambio
+- **Proyectos:** trabajos para cada cliente con tareas, responsables y fechas límite, y plantillas para migraciones, reemplazos y mudanzas
 - **Altas y bajas de clientes:** listas de tareas con fechas y un generador de cartas, documentos de traspaso y actas con su logotipo
 - **Portal de clientes** de solo lectura
 - **Integraciones:** Microsoft 365, Zammad, Zabbix, Uptime Kuma, Checkmk, Wazuh, Proxmox, VMware, UniFi, Veeam, Datto, RhinoConnect, TeamViewer, AnyDesk, Snipe-IT y TacticalRMM

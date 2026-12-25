@@ -54,6 +54,7 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **Relationships** | Link anything to anything (server ↔ admin password ↔ backup job ↔ runbook ↔ vendor). Reverse links from fields show automatically ("what lives at this location?"). |
 | **Files** | Attach diagrams, PDFs and photos to assets, documents and organizations. |
 | **Network diagram** | Drawn for each organization from the links between its items, with monitoring status. |
+| **Projects** | Jobs for each client with tasks, owners, due dates and a status, five ready-made templates, and a list of your own tasks. |
 | **Client onboarding and offboarding** | Checklists with due dates and owners, and a generator for letters, handover documents and sign-offs. |
 | **Client portal** | Read-only access for a customer to their own organization. |
 | **Global search** | Ctrl+K from anywhere. Searches names, every field (IPs, serials, MACs, hostnames), tags, usernames, URLs, document bodies. |
@@ -62,7 +63,7 @@ The audit log records the real client IP from `CF-Connecting-IP`.
 | **IT Environment Handbook** | One click exports an org's entire documentation to Markdown (no secrets) for handoffs, audits or offline copies. |
 | **Integrations** | Read-only and scheduled: Microsoft 365, Zammad, Zabbix, Uptime Kuma, Checkmk, Wazuh, Proxmox, VMware, UniFi, Veeam, Datto, RhinoConnect, TeamViewer, AnyDesk, Snipe-IT and TacticalRMM. A device found in several services stays one record. |
 | **One-time imports** | IT Glue, Hudu and Vaultwarden / Bitwarden. |
-| **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups, overdue onboarding tasks and integrations that stop syncing. |
+| **Alerts** | Daily email, Teams or Slack message for expiring items, password rotations, failed backups, overdue projects and tasks, and integrations that stop syncing. |
 | **REST API** | Everything is scriptable. API keys per user; interactive docs at `/api/docs`. Works with n8n, PowerShell, Wazuh active responses. |
 | **Security** | Optional single sign-on (Entra ID, Keycloak, other OpenID Connect), optional authenticator app sign-in (TOTP) with recovery codes, bcrypt passwords, HttpOnly/SameSite cookies, CSRF header, login lockout (8 tries/15 min), strict CSP, roles (admin/editor/viewer/client), full audit log, non-root read-only container. |
 
@@ -122,6 +123,16 @@ Add a user with the **Client** role and choose their organization. They can see 
 | The network diagram of those assets | Monitoring status, management links and remote access IDs |
 
 Select **Preview portal** on an organization to see what its clients see. Before going back to a version older than 1.4.0, disable client users, because older versions don't know the role.
+
+## Projects
+
+Open **Projects** in the menu, or the tab with that name on a client, and select **New project**.
+
+- **Templates:** Microsoft 365 migration, server replacement, firewall or network upgrade, computer refresh and office move. Due dates count from the start date. Admins can change them under **Projects → Templates**, or save any project as a new template.
+- **Status:** Planned, in progress, on hold, completed or cancelled. Projects on hold don't show or send overdue warnings.
+- **My tasks:** Everything assigned to you in projects, onboarding and offboarding.
+
+Editors run projects, viewers can read them, and only admins can delete them. Clients don't see them in the portal.
 
 ## Client onboarding and offboarding
 
@@ -230,6 +241,7 @@ Icons: [Lucide](https://lucide.dev) (ISC License). Fonts: Inter and JetBrains Mo
 
 ## Changelog
 
+- **1.8.0** - Projects with tasks, owners, due dates and templates, and a list of your own tasks.
 - **1.7.0** - Spanish: screens, letters, checklists, alerts and handbook.
 - **1.6.1** - Browsers load the new version right after an update.
 - **1.6.0** - Your logo, color and contact details on generated documents.

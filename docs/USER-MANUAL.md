@@ -2,7 +2,7 @@
 
 # RhinoDocs User Manual
 
-How to use RhinoDocs day to day: documenting clients, storing passwords, onboarding and offboarding, and sharing with customers. Written for version 1.7.
+How to use RhinoDocs day to day: documenting clients, storing passwords, running projects, onboarding and offboarding, and sharing with customers. Written for version 1.8.
 
 **[Download this manual as a PDF](RhinoDocs-User-Manual.pdf)** · [Español](MANUAL-DE-USUARIO.md)
 
@@ -20,11 +20,12 @@ To install or update RhinoDocs, see the [Installation Guide](INSTALL.md). To con
 8. [Onboard a client](#8-onboard-a-client)
 9. [Offboard a client](#9-offboard-a-client)
 10. [Letters, forms and your branding](#10-letters-forms-and-your-branding)
-11. [The client portal](#11-the-client-portal)
-12. [Your account](#12-your-account)
-13. [Administration](#13-administration)
-14. [Routine checks](#14-routine-checks)
-15. [Fix common problems](#15-fix-common-problems)
+11. [Projects](#11-projects)
+12. [The client portal](#12-the-client-portal)
+13. [Your account](#13-your-account)
+14. [Administration](#14-administration)
+15. [Routine checks](#15-routine-checks)
+16. [Fix common problems](#16-fix-common-problems)
 
 ## 1. Quick start
 
@@ -53,6 +54,7 @@ After 8 failed tries, wait 15 minutes before you try again. You are signed out a
 | **Organizations** | Every client, plus your own company |
 | **Knowledge Base** | Your team's own procedures, not tied to a client |
 | **Passwords** | Saved passwords for all organizations |
+| **Projects** | Jobs for clients, your own tasks and project templates |
 | **On & offboarding** | Checklists and letters for clients joining or leaving |
 | **Asset types** | One kind of item across all clients, such as every domain |
 | **Administration** | Users, integrations, alerts and settings (admins only) |
@@ -68,7 +70,8 @@ After 8 failed tries, wait 15 minutes before you try again. You are signed out a
 | See all organizations | Yes | Yes | Yes | Only their own, in the portal |
 | Add and change things | Yes | Yes | No | No |
 | See saved passwords | Yes | Yes | No | No |
-| Run onboarding and offboarding | Yes | Yes | Read only | No |
+| Run projects, onboarding and offboarding | Yes | Yes | Read only | No |
+| Delete a project | Yes | No | No | No |
 | Delete an organization | Yes | No | No | No |
 | Change templates and branding | Yes | No | No | No |
 | Use Administration | Yes | No | No | No |
@@ -89,6 +92,7 @@ An organization is a client, your own company, a vendor or a partner. Everything
 
 - **Overview:** the health score, what to fix, renewals and open tickets
 - **On & offboarding:** this client's checklists
+- **Projects:** this client's projects
 - **Configurations, Contacts, Locations and so on:** this client's assets
 - **Passwords, Documents, Files:** everything saved for this client
 - **Network diagram:** drawn from the links between items
@@ -278,7 +282,49 @@ Generated documents get the letterhead automatically, except the authorization l
 
 Changes apply to checklists and documents you create from then on. You can always go back to the built-in version.
 
-## 11. The client portal
+## 11. Projects
+
+Use a project for any job with several steps, such as a migration, a server replacement or an office move. For your own internal work, choose your own company as the client.
+
+### Start a project
+
+1. Go to **Projects** and select **New project**. You can also do it from the **Projects** tab on a client's page.
+2. Choose the client and a template, or leave **Empty project** selected to add your own tasks.
+3. Enter the **start date**. The template's due dates count from it.
+4. Leave the **due date** empty to use the last task's date, or enter the date you agreed with the client.
+5. Choose who leads it, then select **Create project**.
+
+Templates included: Microsoft 365 migration, server replacement, firewall or network upgrade, computer refresh and office move. Check the dates and tasks against what you agreed with the client.
+
+![A project](manual/project.png)
+
+### Work on it
+
+- **Tick the box** when a task is done. **Select the pencil** to change its date, assign it, add notes or mark it **Not needed**.
+- **If the start date moves,** select **Edit**. The due dates of open tasks move with it. The project's own due date doesn't, so change it there too if you need to.
+
+**Change the status** on the right:
+
+| Status | Use it when |
+|---|---|
+| **Planned** | It's agreed but hasn't started |
+| **In progress** | You're working on it. These also appear on the dashboard |
+| **On hold** | You're waiting for something. No overdue warnings are shown or sent |
+| **Completed** | Every task is done or marked as not needed |
+| **Cancelled** | It won't be finished, but you want to keep a record |
+
+Completed and cancelled projects move to **Closed** and can't be changed. Open one and select **Reopen** to continue.
+
+**My tasks** lists every open task assigned to you, from projects, onboarding and offboarding. A task with nobody assigned belongs to whoever leads the project. Projects on hold are left out.
+
+Clients don't see projects in the portal.
+
+### Project templates (admins)
+
+- **Change or add one:** go to **Projects → Templates**. Each line is `days | task | details`. Days count from the start date, so `7` is a week after it.
+- **Reuse a project:** open it and select **Save as template**. Notes and owners are left out. Check the tasks for client names first.
+
+## 12. The client portal
 
 The portal gives a customer read-only access to their own organization. They can't see other clients or change anything.
 
@@ -300,7 +346,7 @@ The portal gives a customer read-only access to their own organization. They can
 
 **To choose which asset types all clients can see (admins):** Go to **Administration → Sign-in and portal**.
 
-## 12. Your account
+## 13. Your account
 
 Select your name at the top right.
 
@@ -309,7 +355,7 @@ Select your name at the top right.
 - **Language:** choose English or Spanish for your screens on that device.
 - **API keys:** for scripts and automation. Copy a new key right away, because it's shown only once.
 
-## 13. Administration
+## 14. Administration
 
 Only admins see this menu.
 
@@ -335,16 +381,16 @@ Only admins see this menu.
 
 **Backups:** Schedule them on the server as described in the [Installation Guide](INSTALL.md). Keep the vault key somewhere separate. Without it, saved passwords in a backup can't be read.
 
-## 14. Routine checks
+## 15. Routine checks
 
 | How often | What to do |
 |---|---|
-| **Daily** | Look at the dashboard for overdue tasks and renewals |
-| **Weekly** | Move open onboardings and offboardings forward |
+| **Daily** | Check **Projects → My tasks**, and the dashboard for overdue tasks and renewals |
+| **Weekly** | Move open projects, onboardings and offboardings forward |
 | **Monthly** | Work on the clients with the lowest health scores, and change overdue passwords |
 | **Quarterly** | Review documents, test a restore from backup, and check who has access under **Users** |
 
-## 15. Fix common problems
+## 16. Fix common problems
 
 | Problem | What to do |
 |---|---|
