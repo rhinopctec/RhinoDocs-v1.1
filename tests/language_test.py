@@ -76,6 +76,7 @@ check("translations use only the values they are given", not bad, bad)
 
 # --- which page people get
 need("POST", "/api/auth/login", {"email": EMAIL, "password": PASSWORD})
+english = {t["slug"]: t for t in need("GET", "/api/project-templates")}
 check("English by default", 'lang="en"' in page() and "lang/es.js" not in page())
 spanish = page("rd-lang=es")
 check("one person can choose Spanish", 'lang="es"' in spanish and re.search(r'/static/lang/es\.js\?v=[\d.]+"></script>\s*<script src="/static/app\.js', spanish), spanish)
@@ -114,6 +115,12 @@ for kind, first, title in (("onboarding", "Obtener el contrato de servicio firma
     check(f"{kind} documents are listed", len(need("GET", f"/api/checklists/{c['id']}")["documents"]) == len(templates))
     book = need("GET", f"/api/orgs/{c['org_id']}/export.md")
     check("the handbook is in Spanish", "Manual del entorno de TI" in book and "Handbook" not in book, book[:300])
+
+shape = lambda t: [x.split("|")[0].strip() if "|" in x else x[:1] for x in t["text"].splitlines()]  # noqa: E731  days, sections and blank lines
+for t in need("GET", "/api/project-templates"):
+    check(f"project template {t['name']} matches the English one", t["name"] != english[t["slug"]]["name"] and shape(t) == shape(english[t["slug"]]), t["text"])
+p = need("POST", "/api/projects", {"org_id": c["org_id"], "name": "Prueba", "start": target.isoformat(), "template": "server-replacement"})
+check("project tasks are in Spanish", p["tasks"][0]["section"] == "Planificación", p["tasks"][:2])
 
 print(in_app("""
 from datetime import date

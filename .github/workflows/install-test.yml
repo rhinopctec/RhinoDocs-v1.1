@@ -69,6 +69,9 @@ jobs:
       - name: Test client onboarding and offboarding
         run: python3 tests/checklists_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 
+      - name: Test projects
+        run: python3 tests/projects_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
+
       - name: Test Spanish
         run: python3 tests/language_test.py http://localhost:${{ matrix.port }} ci@example.com ci-only-password
 

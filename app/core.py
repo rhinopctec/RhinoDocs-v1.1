@@ -352,20 +352,46 @@ class Checklist(Base):
     finished_by: Mapped[str] = mapped_column(String(200), default="")
 
 
-class ChecklistTask(Base):
-    __tablename__ = "checklist_tasks"
+class TaskColumns:
+    """What a task has, in a checklist or a project."""
     id: Mapped[int] = mapped_column(primary_key=True)
-    checklist_id: Mapped[int] = mapped_column(Integer, index=True)
     section: Mapped[str] = mapped_column(String(200), default="")
     title: Mapped[str] = mapped_column(String(300))
     detail: Mapped[str] = mapped_column(Text, default="")
     note: Mapped[str] = mapped_column(Text, default="")
     due: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD, or empty
-    owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # empty = whoever leads the checklist
+    owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # empty = whoever leads it
     state: Mapped[str] = mapped_column(String(10), default="open")  # open | done | skipped
     sort: Mapped[int] = mapped_column(Integer, default=0)
     done_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     done_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class ChecklistTask(TaskColumns, Base):
+    __tablename__ = "checklist_tasks"
+    checklist_id: Mapped[int] = mapped_column(Integer, index=True)
+
+
+class Project(Base):
+    """A job for one client, such as a migration."""
+    __tablename__ = "projects"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    org_id: Mapped[int] = mapped_column(Integer, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(20), default="active")  # planned | active | on_hold | done | cancelled
+    start: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD
+    due: Mapped[str] = mapped_column(String(10), default="")  # YYYY-MM-DD, or empty
+    owner_id: Mapped[int | None] = mapped_column(Integer, nullable=True)  # who leads it
+    created: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_by: Mapped[str] = mapped_column(String(200), default="")
+    closed: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    closed_by: Mapped[str] = mapped_column(String(200), default="")
+
+
+class ProjectTask(TaskColumns, Base):
+    __tablename__ = "project_tasks"
+    project_id: Mapped[int] = mapped_column(Integer, index=True)
 
 
 class Audit(Base):

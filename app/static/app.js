@@ -33,7 +33,7 @@ const ago = d => {
 const singular = n => LANG ? LANG.singular(n) : n.replace(/ies$/, "y").replace(/s$/, "").replace(/ & Licensing$/, "").replace(/^Internet \/ WAN$/, "WAN Circuit");
 
 /* ---------- icons (Lucide, self-hosted sprite) */
-const ICONS = new Set(["layout-dashboard", "building-2", "book-open", "key-round", "server", "user", "map-pin", "network", "globe", "radio-tower", "lock", "package", "hard-drive", "handshake", "settings", "search", "plus", "pencil", "trash-2", "printer", "download", "copy", "eye", "eye-off", "refresh-cw", "link-2", "unlink", "x", "check", "triangle-alert", "clock", "file-text", "folder", "history", "log-out", "sun", "moon", "users", "puzzle", "plug", "key-square", "scroll-text", "archive", "chevron-right", "dices", "external-link", "box", "monitor", "laptop", "cctv", "wifi", "router", "smartphone", "cloud", "cpu", "factory", "mail", "shield", "database", "wrench", "tag", "phone", "circle-check", "circle-alert", "info", "arrow-up-right", "shield-check", "calendar-clock", "file-plus", "list-checks"]);
+const ICONS = new Set(["layout-dashboard", "building-2", "book-open", "key-round", "server", "user", "map-pin", "network", "globe", "radio-tower", "lock", "package", "hard-drive", "handshake", "settings", "search", "plus", "pencil", "trash-2", "printer", "download", "copy", "eye", "eye-off", "refresh-cw", "link-2", "unlink", "x", "check", "triangle-alert", "clock", "file-text", "folder", "history", "log-out", "sun", "moon", "users", "puzzle", "plug", "key-square", "scroll-text", "archive", "chevron-right", "dices", "external-link", "box", "monitor", "laptop", "cctv", "wifi", "router", "smartphone", "cloud", "cpu", "factory", "mail", "shield", "database", "wrench", "tag", "phone", "circle-check", "circle-alert", "info", "arrow-up-right", "shield-check", "calendar-clock", "file-plus", "list-checks", "folder-kanban"]);
 const TYPE_ICONS = ["box", "printer", "cctv", "wifi", "router", "monitor", "laptop", "smartphone", "phone", "cloud", "cpu", "database", "server", "shield", "factory", "mail", "wrench", "tag", "package", "globe"];
 const ic = (n, c = "") => `<svg class="ic ${c}" aria-hidden="true"><use href="/static/icons.svg#i-${ICONS.has(n) ? n : "box"}"/></svg>`;
 const KIND_ICON = { org: "building-2", password: "key-round", document: "file-text" };
@@ -215,13 +215,13 @@ function renderNav() {
   const on = href => h === href || (href !== "#/" && h.startsWith(href + "/"));
   const L = (href, icon, label, count) => `<a href="${href}" class="${on(href) ? "on" : ""}">${ic(icon)}<span>${esc(label)}</span>${count !== undefined ? `<span class="count">${count}</span>` : ""}</a>`;
   if (isClient()) { $("#nav").innerHTML = `<a href="#/" class="${h === "#/profile" ? "" : "on"}">${ic("building-2")}<span>${T("Documentation")}</span></a>` + L("#/profile", "user", T("Account")); return; }
-  $("#nav").innerHTML = L("#/", "layout-dashboard", T("Dashboard")) + L("#/orgs", "building-2", T("Organizations"), S.orgs.length) + L("#/kb", "book-open", T("Knowledge Base")) + L("#/vault", "key-round", T("Passwords")) + L("#/checklists", "list-checks", T("On & offboarding")) +
+  $("#nav").innerHTML = L("#/", "layout-dashboard", T("Dashboard")) + L("#/orgs", "building-2", T("Organizations"), S.orgs.length) + L("#/kb", "book-open", T("Knowledge Base")) + L("#/vault", "key-round", T("Passwords")) + L("#/projects", "folder-kanban", T("Projects")) + L("#/checklists", "list-checks", T("On & offboarding")) +
     `<div class="sec">${T("Asset types")}</div>` + S.types.map(t => L("#/all/" + t.slug, t.icon, t.name)).join("") +
     (isAdmin() ? `<div class="sec">${T("Settings")}</div>` + L("#/admin", "settings", T("Administration")) : "") +
     (S.orgs.length ? `<div class="sec">${T("Organizations")}</div>` + S.orgs.slice(0, 30).map(o => `<a href="#/org/${o.id}" class="${on("#/org/" + o.id) ? "on" : ""}"><span class="org-dot" style="background:${scoreCol(o.health)}"></span><span>${esc(o.name)}</span></a>`).join("") : "");
 }
 const hideResults = () => { const r = $(".results"); if (r) r.hidden = true; };
-const hrefFor = (kind, id) => ({ record: "#/record/", password: "#/password/", document: "#/doc/", org: "#/org/" }[kind] + id);
+const hrefFor = (kind, id) => ({ record: "#/record/", password: "#/password/", document: "#/doc/", org: "#/org/", project: "#/project/" }[kind] + id);
 async function quickSearch(q) {
   const box = $(".results"); if (q.trim().length < 2) { box.hidden = true; return; }
   const res = await GET("/api/search?q=" + encodeURIComponent(q));
@@ -238,7 +238,7 @@ async function route() {
   const R = isClient() ? { "": () => pagePortal(S.me.org_id), portal: () => pagePortal(S.me.org_id, p[2], p[3]), profile: pageProfile } : {
     portal: () => pagePortal(+p[1], p[2], p[3]), "": pageDashboard, orgs: pageOrgs, org: () => pageOrg(+p[1], p[2] || "overview"), record: () => pageRecord(+p[1]),
     kb: pageKB, doc: () => (p[2] === "edit" ? pageDocEdit(+p[1]) : pageDoc(+p[1])), newdoc: () => pageDocEdit(null, p[1]),
-    vault: pageVault, password: () => pagePassword(+p[1]), all: () => pageAll(p[1]), search: () => pageSearch(p[1] || ""), checklists: () => pageChecklists(p[1] || "active"), checklist: () => pageChecklist(+p[1]),
+    vault: pageVault, password: () => pagePassword(+p[1]), all: () => pageAll(p[1]), search: () => pageSearch(p[1] || ""), checklists: () => pageChecklists(p[1] || "active"), checklist: () => pageChecklist(+p[1]), projects: () => pageProjects(p[1] || "open"), project: () => pageProject(+p[1]),
     admin: () => pageAdmin(p[1] || "users"), profile: pageProfile,
   };
   await safe(async () => {
@@ -261,6 +261,7 @@ async function pageDashboard() {
     `<div class="stats">${stat(t.organizations, T("Organizations"), "#/orgs", "building-2")}${stat(t.records, T("Assets"), "#/all/configuration", "server")}${stat(t.passwords, T("Passwords"), "#/vault", "key-round")}${stat(t.documents, T("Documents"), "#/kb", "file-text")}
     ${stat(`${d.expirations.length}${expired ? ` <small>${expired} ${T("expired")}</small>` : ""}`, T("Renewals due (60d)"), "#/", "calendar-clock")}${stat(d.rotation_due.length, T("Rotations overdue"), "#/vault", "refresh-cw")}</div>
     ${d.checklists.length ? `<div style="margin-bottom:16px">${card(T("Client onboarding and offboarding"), checklistTable(d.checklists), { flush: true })}</div>` : ""}
+    ${d.projects.length ? `<div style="margin-bottom:16px">${card(T("Projects in progress"), projectTable(d.projects), { flush: true })}</div>` : ""}
     <div class="grid g2">
       ${card(T("Documentation health"), d.health.length ? `<table><tr><th>${T("Organization")}</th><th>${T("Score")}</th><th style="width:40%"></th></tr>${d.health.map(h => `<tr class="click" data-href="#/org/${h.org_id}"><td class="strong">${esc(h.name)}</td><td>${score(h.score)}</td><td><div class="bar"><i style="width:${h.score}%;background:${scoreCol(h.score)}"></i></div></td></tr>`).join("")}</table>` : empty(T("Add an organization to start tracking documentation health."), "building-2"), { flush: true, meta: T("Lowest first") })}
       ${card(T("Upcoming renewals"), expTable(d.expirations, true), { flush: true, meta: T("Next 60 days") })}
@@ -297,14 +298,14 @@ F.saveOrg = async (f, d) => {
   if (location.hash === "#/org/" + o.id) route(); else location.hash = "#/org/" + o.id;
 };
 A.delOrg = async el => {
-  const name = prompt(T("Deleting “{0}” removes all of its assets, passwords and documents. This cannot be undone.\n\nType the organization name to confirm:", el.dataset.name));
+  const name = prompt(T("Deleting “{0}” removes all of its assets, passwords, documents and projects. This cannot be undone.\n\nType the organization name to confirm:", el.dataset.name));
   if (name === null) return; if (name !== el.dataset.name) return toast(T("Name didn't match. Nothing was deleted."), true);
   await DEL("/api/orgs/" + el.dataset.id); await refreshMeta(); toast(T("Organization deleted")); location.hash = "#/orgs";
 };
 
 async function pageOrg(id, tab) {
   const o = await GET("/api/orgs/" + id);
-  const tabs = [["overview", T("Overview"), "", "layout-dashboard"], ["checklists", T("On & offboarding"), o.counts.checklists || "", "list-checks"]].concat(S.types.map(t => [t.slug, t.name, o.counts[t.slug] || 0, t.icon]))
+  const tabs = [["overview", T("Overview"), "", "layout-dashboard"], ["checklists", T("On & offboarding"), o.counts.checklists || "", "list-checks"], ["projects", T("Projects"), o.counts.projects || "", "folder-kanban"]].concat(S.types.map(t => [t.slug, t.name, o.counts[t.slug] || 0, t.icon]))
     .concat([["passwords", T("Passwords"), o.counts.passwords, "key-round"], ["documents", T("Documents"), o.counts.documents, "file-text"], ["files", T("Files"), o.counts.files, "folder"], ["diagram", T("Network diagram"), "", "router"]]);
   const head = pageHead({
     trail: [[T("Organizations"), "#/orgs"], [T(o.org_type)]], title: esc(o.name), icon: "building-2", extra: `<span style="font-size:13.5px;font-weight:500;margin-left:4px">${score(o.health.score)}</span>`,
@@ -317,6 +318,7 @@ async function pageOrg(id, tab) {
   if (tab === "files") return head + await orgFiles(id);
   if (tab === "diagram") return head + await orgDiagram(id);
   if (tab === "checklists") return head + await orgChecklists(id);
+  if (tab === "projects") return head + await orgProjects(id);
   return head + await recordsTable(tab, id);
 }
 function orgOverview(o) {
@@ -744,7 +746,7 @@ function alertsPage(a) {
   const secret = (k, l, ph) => `<div class="f"><label>${l}</label><input name="${k}" type="password" autocomplete="new-password" placeholder="${saved(k) ? T("Saved. Leave blank to keep it") : ph}">${saved(k) ? `<label class="check small"><input type="checkbox" data-clear="${k}"> ${T("Remove the saved one")}</label>` : ""}</div>`;
   const tz = a.last_sent || a.enabled || a.timezone !== "UTC" ? a.timezone : Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   return `<form data-form="alerts"><div class="grid g2">${card(T("What to send"), `${check("enabled", `<b>${T("Send alerts")}</b>`)}<p class="small muted">${T("Sent once a day when something new needs attention. Each item is announced at first notice, then 14, 7 and 1 day before, and when it expires.")}</p>
-    ${check("expirations", T("Warranties, domains, certificates, licenses and contracts"))}${check("rotations", T("Passwords due for rotation"))}${check("backups", T("Failed or old backups from Veeam and Datto"))}${check("sync_failures", T("Integrations that stop syncing"))}${check("checklists", T("Overdue onboarding and offboarding tasks"))}${check("weekly", T("Also send the full list every Monday"))}
+    ${check("expirations", T("Warranties, domains, certificates, licenses and contracts"))}${check("rotations", T("Passwords due for rotation"))}${check("backups", T("Failed or old backups from Veeam and Datto"))}${check("sync_failures", T("Integrations that stop syncing"))}${check("checklists", T("Overdue onboarding and offboarding tasks"))}${check("projects", T("Overdue projects and their tasks"))}${check("weekly", T("Also send the full list every Monday"))}
     <div class="formgrid" style="margin-top:14px"><div class="f"><label>${T("First notice (days before)")}</label><input name="days" type="number" min="1" max="365" required value="${a.days}"></div>
     <div class="f"><label>${T("Time")}</label><select name="hour">${[...Array(24).keys()].map(h => `<option value="${h}" ${h === a.hour ? "selected" : ""}>${LANG ? `${h}:00` : `${h % 12 || 12}:00 ${h < 12 ? "AM" : "PM"}`}</option>`).join("")}</select></div>
     <div class="f"><label>${T("Time zone")}</label><input name="timezone" required value="${esc(tz)}" placeholder="${T("America/New_York")}"></div><div class="f"><label>${T("Address of RhinoDocs")}</label><input name="app_url" value="${esc(a.app_url || location.origin)}"></div></div>`, { meta: a.last_sent ? `${T("Last sent")} ${ago(a.last_sent)}` : "" })}
@@ -873,22 +875,26 @@ F.startChecklist = async (f, d) => {
   closeModal(); await refreshMeta(); toast(d.kind === "onboarding" ? T("Onboarding started") : T("Offboarding started")); location.hash = "#/checklist/" + r.id;
 };
 
-async function pageChecklist(id) {
-  const c = S.check = await GET("/api/checklists/" + id); S.staff = c.staff;
-  const edit = canEdit() && c.active, groups = [];
+function taskCards(c, edit) {
+  const groups = [];
   c.tasks.forEach(t => { let g = groups.find(x => x[0] === t.section); if (!g) groups.push(g = [t.section, []]); g[1].push(t); });
   const row = t => `<tr class="${t.state === "open" ? "" : "off"}"><td><button type="button" class="tick ${t.state}" role="checkbox" aria-checked="${t.state === "done"}" aria-label="${esc(t.title)}" data-act="taskTick" data-id="${t.id}" data-to="${t.state === "open" ? "done" : "open"}" ${edit ? "" : "disabled"}>${t.state === "done" ? ic("check") : t.state === "skipped" ? ic("x") : ""}</button></td>
     <td><b>${esc(t.title)}</b>${t.detail ? `<div class="small muted">${esc(t.detail)}</div>` : ""}${t.note ? `<div class="small pre" style="margin-top:4px">${esc(t.note)}</div>` : ""}
     ${t.state !== "open" ? `<div class="small muted">${t.state === "done" ? T("Done") : T("Not needed")} · ${esc(t.done_by)}, ${fmtD(t.done_at)}</div>` : ""}</td>
     <td class="wh small">${esc(personName(t.owner_id))}</td><td class="wh">${t.overdue ? `<span class="badge bad">${T("Due")} ${plainDate(t.due)}</span>` : `<span class="small muted">${plainDate(t.due)}</span>`}</td>
     <td class="wh">${edit ? `<a class="icon-link" data-act="taskForm" data-id="${t.id}" title="${T("Edit task")}">${ic("pencil", "sm")}</a>` : ""}</td></tr>`;
+  return groups.map(([s, list]) => `<div style="margin-bottom:16px">${card(esc(s || T("Tasks")), `<table class="tasks">${list.map(row).join("")}</table>`, { flush: true, meta: `${list.filter(t => t.state !== "open").length} ${T("of")} ${list.length}` })}</div>`).join("") || card("", empty(T("No tasks. Add one to get started."), "list-checks"));
+}
+async function pageChecklist(id) {
+  const c = S.check = await GET("/api/checklists/" + id); S.staff = c.staff; c.taskUrl = "/api/checklist-tasks/"; c.addUrl = `/api/checklists/${id}/tasks`;
+  const edit = canEdit() && c.active;
   const on = c.kind === "onboarding", left = c.total - c.done, k = `data-id="${id}"`;
   return pageHead({
     trail: [[T("On & offboarding"), "#/checklists"], [c.org_name, "#/org/" + c.org_id]], title: `${CK[c.kind]}: ${esc(c.org_name)}`, icon: "list-checks", extra: c.active ? "" : ` <span class="badge ok">${T("Finished")}</span>`,
     sub: c.active ? `${CK_DATE[c.kind]}: <b>${plainDate(c.target)}</b>${c.owner_id ? ` · ${T("Led by")} ${esc(personName(c.owner_id))}` : ""}` : `${T("Finished")} ${fmtD(c.finished)} ${T("by")} ${esc(c.finished_by)}`,
     actions: (edit ? btn(T("Add task"), "taskForm", "", "", "plus") + btn(T("Edit"), "checkForm", "", "", "pencil") : "") + btn(T("Print"), "print", "", "", "printer") + (isAdmin() ? btn(T("Delete"), "checkDel", k, "danger", "trash-2") : "") +
       (!canEdit() ? "" : c.active ? btn(on ? T("Finish onboarding") : T("Finish offboarding"), "checkFinish", k, left ? "" : "primary", "check") : btn(T("Reopen"), "checkReopen", k, "", "history"))
-  }) + `<div class="grid side-panel"><div>${groups.map(([s, list]) => `<div style="margin-bottom:16px">${card(esc(s || T("Tasks")), `<table class="tasks">${list.map(row).join("")}</table>`, { flush: true, meta: `${list.filter(t => t.state !== "open").length} ${T("of")} ${list.length}` })}</div>`).join("") || card("", empty(T("No tasks. Add one to get started."), "list-checks"))}</div>
+  }) + `<div class="grid side-panel"><div>${taskCards(c, edit)}</div>
   <div>${card(T("Progress"), `${progress(c)}${c.overdue ? `<p style="margin:10px 0 0"><span class="badge bad">${c.overdue} ${T("overdue")}</span></p>` : ""}`)}<div style="height:16px"></div>
    ${card(T("Documents"), c.documents.length ? `<div class="list">${c.documents.map(d => `<a class="item" href="#/doc/${d.id}"><span class="cell-ic">${ic("file-text")}<span>${esc(d.title)}<div class="small muted">${ago(d.updated)}</div></span></span></a>`).join("")}</div>` : empty(on ? T("Create a welcome letter, onboarding plan or sign-off.") : T("Create a confirmation letter, handover document or sign-off."), "file-text"), { flush: true, actions: canEdit() ? btn(T("Generate"), "genDoc", k, "sm primary", "file-plus") : "" })}<div style="height:16px"></div>
    ${on ? healthCard(c) : stillOpenCard(c)}</div></div>`;
@@ -905,7 +911,7 @@ function stillOpenCard(c) {
     ${row(s.passwords, n(s.passwords, "saved password", "saved passwords"), s.passwords ? T("Delete them when you no longer need to keep them") : "", `#/org/${c.org_id}/passwords`)}</table>`, { flush: true });
 }
 async function stay() { const y = window.scrollY; await route(); window.scrollTo(0, y); }
-A.taskTick = async el => { await PUT(`/api/checklist-tasks/${el.dataset.id}/state`, { state: el.dataset.to }); await stay(); };
+A.taskTick = async el => { await PUT(`${S.check.taskUrl}${el.dataset.id}/state`, { state: el.dataset.to }); await stay(); };
 A.taskForm = el => {
   const t = S.check.tasks.find(x => x.id === +el.dataset.id) || { state: "open" }, sections = [...new Set(S.check.tasks.map(x => x.section).filter(Boolean))];
   formModal(t.id ? T("Edit task") : T("Add task"), "saveTask", `<input type="hidden" name="id" value="${t.id || ""}"><div class="formgrid">
@@ -919,9 +925,9 @@ A.taskForm = el => {
 };
 F.saveTask = async (f, d) => {
   const id = d.id; delete d.id; d.due = d.due || null; d.owner_id = +d.owner_id || null;
-  id ? await PUT("/api/checklist-tasks/" + id, d) : await POST(`/api/checklists/${S.check.id}/tasks`, d); closeModal(); toast(id ? T("Task saved") : T("Task added")); await stay();
+  id ? await PUT(S.check.taskUrl + id, d) : await POST(S.check.addUrl, d); closeModal(); toast(id ? T("Task saved") : T("Task added")); await stay();
 };
-A.taskDel = async el => { if (!confirm(T("Delete this task? To keep a record of it, set its status to Not needed instead."))) return; await DEL("/api/checklist-tasks/" + el.dataset.id); closeModal(); toast(T("Task deleted")); await stay(); };
+A.taskDel = async el => { if (!confirm(T("Delete this task? To keep a record of it, set its status to Not needed instead."))) return; await DEL(S.check.taskUrl + el.dataset.id); closeModal(); toast(T("Task deleted")); await stay(); };
 A.checkForm = () => formModal(S.check.kind === "onboarding" ? T("Edit onboarding") : T("Edit offboarding"), "saveCheck", `<div class="formgrid"><div class="f"><label>${CK_DATE[S.check.kind]}</label><input name="target" type="date" required value="${esc(S.check.target)}"><div class="hint">${T("Due dates of open tasks move by the same number of days.")}</div></div>
   <div class="f"><label>${T("Led by")}</label>${personSelect("owner_id", S.check.owner_id, T("Nobody yet"))}</div></div>`, { submit: T("Save changes") });
 F.saveCheck = async (f, d) => { await PUT("/api/checklists/" + S.check.id, { target: d.target, owner_id: +d.owner_id || null }); closeModal(); toast(T("Saved")); route(); };
@@ -934,6 +940,94 @@ A.checkFinish = async el => {
 };
 A.checkReopen = async el => { await POST(`/api/checklists/${el.dataset.id}/reopen`); await refreshMeta(); toast(T("Reopened")); route(); };
 A.checkDel = async el => { if (!confirm(T("Delete this checklist and its notes? The client and its documents stay."))) return; await DEL("/api/checklists/" + el.dataset.id); await refreshMeta(); toast(T("Checklist deleted")); location.hash = "#/checklists"; };
+
+/* ---------- projects */
+const PJ = { planned: T("Planned"), active: T("In progress"), on_hold: T("On hold"), done: T("Completed"), cancelled: T("Cancelled") };
+const pjBadge = s => `<span class="badge ${{ on_hold: "warn", done: "ok" }[s] || ""}">${PJ[s]}</span>`;
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const projectTable = (list, org) => `<table><tr><th>${T("Project")}</th>${org ? "" : `<th>${T("Client")}</th>`}<th>${T("Status")}</th><th style="width:16%">${T("Progress")}</th><th>${T("Due date")}</th><th>${T("Next task")}</th></tr>${list.map(p => `<tr class="click" data-href="#/project/${p.id}"><td class="strong">${esc(p.name)}</td>${org ? "" : `<td>${esc(p.org_name)}</td>`}<td>${pjBadge(p.status)}</td><td>${progress(p)}</td>
+  <td class="nowrap">${p.late ? `<span class="badge bad">${plainDate(p.due)}</span>` : plainDate(p.due)}</td><td>${!p.active ? `<span class="small muted">${fmtD(p.closed)}</span>` : p.next ? esc(p.next.title) : p.total ? T("Ready to finish") : T("No tasks yet")}${p.overdue ? ` <span class="badge bad">${p.overdue} ${T("overdue")}</span>` : ""}</td></tr>`).join("")}</table>`;
+const newProject = org => canEdit() ? btn(T("New project"), "projectForm", `data-org="${org || ""}"`, "primary", "plus") : "";
+
+async function pageProjects(tab) {
+  const tabs = [["open", T("Open projects"), "folder-kanban"], ["mine", T("My tasks"), "user"], ["closed", T("Closed"), "archive"]].concat(isAdmin() ? [["templates", T("Templates"), "scroll-text"]] : []);
+  let body;
+  if (tab === "templates" && isAdmin()) body = projectTemplates(S.projectTemplates = await GET("/api/project-templates"));
+  else if (tab === "mine") body = myTasks(await GET("/api/my-tasks"));
+  else {
+    const d = await GET("/api/projects"), list = d.items.filter(p => p.active === (tab !== "closed")); S.staff = d.staff;
+    if (tab === "closed") list.sort((a, b) => a.closed < b.closed ? 1 : -1);
+    body = card("", list.length ? projectTable(list) : empty(tab === "closed" ? T("No closed projects yet.") : T("No open projects. Create one from a template, such as a server replacement, or start with an empty one."), "folder-kanban"), { flush: true });
+  }
+  return pageHead({ title: T("Projects"), icon: "folder-kanban", sub: T("Jobs for your clients, with tasks, owners and due dates"), actions: newProject() }) +
+    `<div class="tabs">${tabs.map(([k, l, i]) => `<a href="#/projects/${k}" class="${tab === k ? "on" : ""}">${ic(i, "sm")}${l}</a>`).join("")}</div>${body}`;
+}
+async function orgProjects(id) {
+  const d = await GET("/api/projects?org_id=" + id); S.staff = d.staff; d.items.sort((a, b) => b.active - a.active);
+  return `<div class="toolbar"><span class="muted small">${T("Migrations, replacements and other jobs for this client.")}</span><div class="row">${newProject(id)}</div></div>` +
+    card("", d.items.length ? projectTable(d.items, true) : empty(T("No projects for this client yet."), "folder-kanban"), { flush: true });
+}
+function myTasks(list) {
+  return card("", list.length ? `<table><tr><th>${T("Task")}</th><th>${T("Client")}</th><th>${T("Part of")}</th><th>${T("Due date")}</th></tr>${list.map(t => `<tr class="click" data-href="#/${t.parent === "project" ? "project" : "checklist"}/${t.parent_id}"><td class="strong">${esc(t.title)}</td><td>${esc(t.org_name)}</td><td>${esc(t.parent_name || CK[t.parent])}</td>
+    <td class="nowrap">${t.overdue ? `<span class="badge bad">${plainDate(t.due)}</span>` : plainDate(t.due)}</td></tr>`).join("")}</table>` : empty(T("Nothing assigned to you. Open tasks from projects, onboarding and offboarding appear here."), "circle-check"), { flush: true });
+}
+A.projectForm = async el => {
+  const p = el.dataset.id ? S.check : { org_id: +el.dataset.org || 0, start: today(), owner_id: S.me.id }, list = p.id ? [] : await GET("/api/project-templates");
+  if (!S.staff) S.staff = (await GET("/api/projects")).staff;
+  formModal(p.id ? T("Edit project") : T("New project"), "saveProject", `<input type="hidden" name="id" value="${p.id || ""}"><div class="formgrid">
+    <div class="f"><label>${T("Project name")}</label><input name="name" required maxlength="200" value="${esc(p.name)}"></div>
+    <div class="f"><label>${T("Client")}</label><select name="org_id" required><option value="">${T("Choose a client")}</option>${S.orgs.map(o => `<option value="${o.id}" ${o.id === p.org_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select></div>
+    ${p.id ? "" : `<div class="f"><label>${T("Template")}</label><select name="template" id="pj-template"><option value="">${T("Empty project")}</option>${list.map(t => `<option value="${esc(t.slug)}">${esc(t.name)}</option>`).join("")}</select></div>
+    <div class="f"><label>${T("Status")}</label><select name="status">${["active", "planned", "on_hold"].map(k => `<option value="${k}">${PJ[k]}</option>`).join("")}</select></div>`}
+    <div class="f"><label>${T("Start date")}</label><input name="start" type="date" required value="${esc(p.start)}"><div class="hint">${p.id ? T("Due dates of open tasks move by the same number of days.") : T("The template's due dates count from this day.")}</div></div>
+    <div class="f"><label>${T("Due date")}</label><input name="due" type="date" value="${esc(p.due)}"><div class="hint">${p.id ? T("This doesn't move with the start date.") : T("Leave empty to use the last task's date.")}</div></div>
+    <div class="f"><label>${T("Led by")}</label>${personSelect("owner_id", p.owner_id, T("Nobody yet"))}</div>
+    <div class="f wide"><label>${T("Description")}</label><textarea name="description" maxlength="5000">${esc(p.description)}</textarea><div class="hint">${T("Don't put passwords here. Save them under Passwords.")}</div></div></div>`, { submit: p.id ? T("Save changes") : T("Create project") });
+  const s = $("#pj-template"), n = $("#modal-root [name=name]"); // a template's name is a good start for the project's name
+  if (s) { let filled = ""; s.addEventListener("change", () => { if (n.value === filled) n.value = filled = s.value ? s.selectedOptions[0].textContent : ""; }); }
+};
+F.saveProject = async (f, d) => {
+  const id = d.id; delete d.id; d.org_id = +d.org_id; d.owner_id = +d.owner_id || null; d.due = d.due || null;
+  const p = id ? await PUT("/api/projects/" + id, d) : await POST("/api/projects", d); closeModal(); toast(id ? T("Saved") : T("Project created"));
+  if (id) await stay(); else location.hash = "#/project/" + p.id;
+};
+async function pageProject(id) {
+  const p = S.check = await GET("/api/projects/" + id); S.staff = p.staff; p.taskUrl = "/api/project-tasks/"; p.addUrl = `/api/projects/${id}/tasks`;
+  const edit = canEdit() && p.active, left = p.total - p.done, k = `data-id="${id}"`;
+  return pageHead({
+    trail: [[T("Projects"), "#/projects"], [p.org_name, "#/org/" + p.org_id]], title: esc(p.name), icon: "folder-kanban", extra: " " + pjBadge(p.status),
+    sub: p.active ? `${T("Start date")}: <b>${plainDate(p.start)}</b>${p.due ? ` · ${T("Due date")}: <b>${plainDate(p.due)}</b>` : ""}${p.owner_id ? ` · ${T("Led by")} ${esc(personName(p.owner_id))}` : ""}` : `${PJ[p.status]} ${fmtD(p.closed)} ${T("by")} ${esc(p.closed_by)}`,
+    actions: (edit ? btn(T("Add task"), "taskForm", "", "", "plus") + btn(T("Edit"), "projectForm", k, "", "pencil") : "") + btn(T("Print"), "print", "", "", "printer") +
+      (isAdmin() ? (p.total ? btn(T("Save as template"), "projectTemplate", k, "", "copy") : "") + btn(T("Delete"), "projectDel", k, "danger", "trash-2") : "") +
+      (!canEdit() ? "" : p.active ? btn(T("Finish project"), "projectState", `${k} data-to="done"`, p.total && !left ? "primary" : "", "check") : btn(T("Reopen"), "projectState", `${k} data-to="active"`, "", "history"))
+  }) + `<div class="grid side-panel"><div>${taskCards(p, edit)}</div>
+  <div>${card(T("Progress"), `${progress(p)}${p.late || p.overdue ? `<p style="margin:10px 0 0">${p.late ? `<span class="badge bad">${T("Project overdue")}</span> ` : ""}${p.overdue ? `<span class="badge bad">${p.overdue} ${T("overdue")}</span>` : ""}</p>` : ""}
+    ${edit ? `<div class="f" style="margin:14px 0 0"><label>${T("Status")}</label><select data-init="projectStatus" data-id="${id}">${Object.entries(PJ).map(([v, l]) => `<option value="${v}" ${v === p.status ? "selected" : ""}>${l}</option>`).join("")}</select><div class="hint">${T("Projects on hold don't show or send overdue warnings.")}</div></div>` : ""}`)}
+    ${p.description ? `<div style="height:16px"></div>${card(T("Description"), `<div class="pre">${esc(p.description)}</div>`)}` : ""}</div></div>`;
+}
+async function setProject(id, status) {
+  const left = S.check.total - S.check.done;
+  if (status === "done" && left) throw new Error(T(left === 1 ? "{0} task left. Finish it, or mark it as not needed." : "{0} tasks left. Finish them, or mark them as not needed.", left));
+  await PUT(`/api/projects/${id}/status`, { status }); toast(status === "done" ? T("Project finished") : T("Status changed")); await stay();
+}
+INIT.projectStatus = el => el.addEventListener("change", () => safe(async () => { const was = S.check.status; try { await setProject(el.dataset.id, el.value); } catch (e) { el.value = was; throw e; } }));
+A.projectState = el => setProject(el.dataset.id, el.dataset.to);
+A.projectDel = async el => { if (!confirm(T("Delete this project with its tasks and notes? This cannot be undone. To keep a record of it, set its status to Cancelled instead."))) return; await DEL("/api/projects/" + el.dataset.id); toast(T("Project deleted")); location.hash = "#/projects"; };
+A.projectTemplate = el => formModal(T("Save as template"), "projectTemplate", `<input type="hidden" name="id" value="${el.dataset.id}"><div class="f"><label>${T("Name")}</label><input name="name" required maxlength="150" value="${esc(S.check.name)}"></div>
+  <p class="small muted" style="margin-bottom:0">${T("Copies the tasks, sections, details and timing. Notes and owners are left out. Check the tasks for client names before you use it for someone else.")}</p>`, { submit: T("Save template") });
+F.projectTemplate = async (f, d) => { await POST(`/api/projects/${d.id}/template`, { name: d.name }); closeModal(); toast(T("Template saved")); location.hash = "#/projects/templates"; };
+function projectTemplates(list) {
+  return card(T("Project templates"), `<table><tr><th>${T("Name")}</th><th>${T("Source")}</th><th></th></tr>${list.map(t => `<tr><td class="strong">${esc(t.name)}</td><td>${t.builtin ? `<span class="badge ${t.changed ? "ok" : ""}">${t.changed ? T("Customized") : T("Built-in")}</span>` : `<span class="badge ok">${T("Added here")}</span>`}</td>
+    <td class="num nowrap">${btn(T("Edit"), "projTplForm", `data-k="${esc(t.slug)}"`, "sm")}${!t.builtin || t.changed ? " " + btn(t.builtin ? T("Restore") : T("Delete"), "projTplDel", `data-k="${esc(t.slug)}" data-b="${t.builtin ? 1 : ""}"`, "sm danger") : ""}</td></tr>`).join("")}</table>`, { flush: true, actions: btn(T("Add template"), "projTplForm", "", "sm primary", "plus") });
+}
+A.projTplForm = el => {
+  const t = S.projectTemplates.find(x => x.slug === el.dataset.k) || { text: T("# Plan\n0 | First task | Details\n7 | A task due a week after the start\n") };
+  formModal(t.slug ? T("Edit {0}", esc(t.name)) : T("Add a project template"), "saveProjTpl", `<input type="hidden" name="slug" value="${esc(t.slug)}"><div class="f"><label>${T("Name")}</label><input name="name" required maxlength="150" value="${esc(t.name)}"></div>
+    <div class="f"><label>${T("Tasks")}</label><textarea name="text" required style="height:380px;font-family:var(--mono);font-size:12px;white-space:pre;overflow:auto">${esc(t.text)}</textarea>
+    <div class="hint">${T("One task per line:")} <code>${T("days | task | details")}</code>. ${T("Days count from the start date, so 7 is a week after it. Leave the days empty for no due date. Lines starting with # are sections. Changes apply to projects you create from now on.")}</div></div>`, { wide: true, submit: T("Save template") });
+};
+F.saveProjTpl = async (f, d) => { const k = d.slug; delete d.slug; k ? await PUT("/api/project-templates/" + k, d) : await POST("/api/project-templates", d); closeModal(); toast(T("Template saved")); await stay(); };
+A.projTplDel = async el => { if (!confirm(el.dataset.b ? T("Replace your version with the built-in one?") : T("Delete this template? Projects already created from it stay."))) return; await DEL("/api/project-templates/" + el.dataset.k); toast(el.dataset.b ? T("Built-in template restored") : T("Template deleted")); await stay(); };
 
 /* ---------- onboarding and offboarding documents */
 A.genDoc = async el => {

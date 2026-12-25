@@ -12,13 +12,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import httpx
 from sqlalchemy import select
 
-from . import checklists, language
+from . import checklists, language, projects
 from .core import (APP_NAME, EXPIRY_WARN_DAYS, Connection, ExternalLink, Organization, Password, Record,
                    RecordType, get_setting, put_setting, utcnow)
 
 DEFAULTS = {
     "enabled": False, "days": 30, "hour": 8, "timezone": "UTC", "weekly": False, "app_url": "",
-    "expirations": True, "rotations": True, "sync_failures": True, "backups": True, "checklists": True,
+    "expirations": True, "rotations": True, "sync_failures": True, "backups": True, "checklists": True, "projects": True,
     "email_to": "", "email_from": "", "smtp_host": "", "smtp_port": 587, "smtp_security": "starttls",
     "smtp_user": "", "smtp_password": "", "teams_url": "", "slack_url": "",
 }
@@ -100,6 +100,8 @@ def collect(db, cfg):
             out.append((say("Backup problems"), f"bak:{link.id}", "bad", f"{orgs.get(r.org_id, '')}: {r.name} - {language.message(lang, link.detail)}"))
     if cfg["checklists"]:
         out += [(say("Onboarding and offboarding"), key, "overdue", text) for key, text in checklists.overdue(db, orgs)]
+    if cfg["projects"]:
+        out += [(say("Projects"), key, "overdue", text) for key, text in projects.overdue(db, orgs)]
     return out
 
 

@@ -15,17 +15,17 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import String, cast, func, or_, select
 
-from . import alerts, checklists, connectors, integrations, language, paperwork, portal, sso, sync, totp
+from . import alerts, checklists, connectors, integrations, language, paperwork, portal, projects, sso, sync, totp
 from .alerts import expirations
 from .core import (APP_NAME, COOKIE_SECURE, FILES_DIR, MAX_UPLOAD_MB, STALE_DOC_DAYS, ApiKey, Attachment,
                    Audit, Base, BrandedDocument, Checklist, ChecklistTask, ClientAccess, Connection, Document, DocumentVersion, ExternalLink,
-                   Organization, Password, Record, RecordType, Relation, SessionLocal, SessionToken,
+                   Organization, Password, Project, ProjectTask, Record, RecordType, Relation, SessionLocal, SessionToken,
                    SharedDocument, SsoIdentity, Ticket, User, UserTotp, check_pw, decrypt,
                    encrypt, engine, get_setting, hash_pw, new_session_token, put_setting,
                    session_expiry, sha, utcnow)
 from .seed import BUILTIN_TYPES
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 STATIC = os.path.join(os.path.dirname(__file__), "static")
 app = FastAPI(title="RhinoDocs API", version=VERSION, docs_url="/api/docs", redoc_url=None)
 
@@ -635,6 +635,7 @@ def get_org(oid: int, u: User = Depends(current_user), db=Depends(get_db)):
     d["counts"]["documents"] = db.scalar(select(func.count(Document.id)).where(Document.org_id == oid))
     d["counts"]["files"] = len(portal.org_files(db, oid))
     d["counts"]["checklists"] = db.scalar(select(func.count(Checklist.id)).where(Checklist.org_id == oid, Checklist.finished == None))  # noqa: E711
+    d["counts"]["projects"] = db.scalar(select(func.count(Project.id)).where(Project.org_id == oid, Project.status.in_(projects.OPEN)))
     d["health"] = org_health(db, oid)
     d["expirations"] = expirations(db, oid)
     d["tickets"] = [{"number": t.number, "title": t.title, "state": t.state, "priority": t.priority, "url": t.url, "updated": t.updated}
@@ -674,6 +675,8 @@ def delete_org(oid: int, request: Request, u: User = Depends(admin), db=Depends(
         db.delete(t)
     for c in db.scalars(select(Checklist).where(Checklist.org_id == oid)):
         checklists.drop(db, c)
+    for p in db.scalars(select(Project).where(Project.org_id == oid)):
+        projects.drop(db, p)
     for c in db.scalars(select(Connection).where(Connection.org_id == oid)):
         sync.forget(db, c)  # otherwise it would start filling other organizations
     db.delete(o)
@@ -1570,6 +1573,242 @@ def save_checklist_template(name: str, data: TemplateIn, request: Request, u: Us
     return {"text": checklists.template(db, name), "custom": bool(own[name])}
 
 
+# --------------------------------------------------------------------------- projects
+class ProjectIn(BaseModel):
+    org_id: int
+    name: str = Field(max_length=200)
+    description: str = Field("", max_length=5000)
+    start: date
+    due: Optional[date] = None
+    owner_id: Optional[int] = None
+
+
+class ProjectNew(ProjectIn):
+    status: str = Field("active", pattern="^(planned|active|on_hold)$")
+    template: str = ""  # empty = no tasks
+
+
+class ProjectStatusIn(BaseModel):
+    status: str = Field(pattern="^(planned|active|on_hold|done|cancelled)$")
+
+
+class ProjectTemplateIn(BaseModel):
+    name: str = Field(max_length=150)
+    text: str = Field(max_length=60000)
+
+
+class NameIn(BaseModel):
+    name: str = Field(max_length=150)
+
+
+def _projects(db, *where):
+    names = {o.id: o.name for o in db.scalars(select(Organization))}
+    return sorted((projects.summary(db, p, names.get(p.org_id, "")) for p in db.scalars(select(Project).where(*where))),
+                  key=lambda p: (p["due"] or "9999", p["name"].lower()))
+
+
+def _open_project(db, pid):
+    p = get_or_404(db, Project, pid)
+    if p.status in projects.CLOSED:
+        raise HTTPException(400, "This project is closed. Reopen it to make changes.")
+    return p
+
+
+def _fill_project(db, p, data: ProjectIn):
+    get_or_404(db, Organization, data.org_id)
+    _check_owner(db, data.owner_id)
+    if not data.name.strip():
+        raise HTTPException(400, "Enter a project name")
+    if data.due and data.due < data.start:
+        raise HTTPException(400, "The due date is before the start date")
+    p.org_id, p.name, p.description = data.org_id, data.name.strip(), data.description.strip()
+    p.due, p.owner_id = data.due.isoformat() if data.due else "", data.owner_id
+
+
+def project_out(db, p):
+    org, tasks = db.get(Organization, p.org_id), projects.tasks_of(db, p.id)
+    return projects.summary(db, p, org.name if org else "", tasks) | {"tasks": [projects.task_out(p, t) for t in tasks], "staff": _staff(db)}
+
+
+@app.get("/api/projects")
+def list_projects(org_id: Optional[int] = None, u: User = Depends(current_user), db=Depends(get_db)):
+    return {"items": _projects(db, *([Project.org_id == org_id] if org_id else [])), "staff": _staff(db)}
+
+
+@app.get("/api/my-tasks")
+def my_tasks(u: User = Depends(current_user), db=Depends(get_db)):
+    """Your open tasks in projects, onboardings and offboardings."""
+    return projects.mine(db, u.id)
+
+
+@app.post("/api/projects")
+def add_project(data: ProjectNew, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = Project(start=data.start.isoformat(), status=data.status, created_by=u.name or u.email)
+    _fill_project(db, p, data)
+    text = ""
+    if data.template:
+        text = next((t["text"] for t in projects.templates(db) if t["slug"] == data.template), None)
+        if text is None:
+            raise HTTPException(404, "Template not found")
+    db.add(p)
+    db.flush()
+    if text:
+        try:
+            projects.fill(db, p, text)
+        except (ValueError, OverflowError) as e:
+            db.rollback()
+            raise HTTPException(400, f"The template can't be used. {e}")
+    audit(db, request, u, "create", "project", p.id, p.org_id, p.name)
+    db.commit()
+    return project_out(db, p)
+
+
+@app.get("/api/projects/{pid}")
+def get_project(pid: int, u: User = Depends(current_user), db=Depends(get_db)):
+    return project_out(db, get_or_404(db, Project, pid))
+
+
+@app.put("/api/projects/{pid}")
+def update_project(pid: int, data: ProjectIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = _open_project(db, pid)
+    _fill_project(db, p, data)
+    start = data.start.isoformat()
+    try:
+        if start != p.start:
+            projects.move(db, p, start)
+    except OverflowError:
+        raise HTTPException(400, "Choose a realistic date")
+    audit(db, request, u, "update", "project", pid, p.org_id, p.name)
+    db.commit()
+    return project_out(db, p)
+
+
+@app.put("/api/projects/{pid}/status")
+def set_project_status(pid: int, data: ProjectStatusIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = get_or_404(db, Project, pid)
+    if data.status == "done":
+        left = sum(t.state == "open" for t in projects.tasks_of(db, pid))
+        if left:
+            raise HTTPException(400, f"{left} task{'s' * (left != 1)} left. Finish them, or mark them as not needed.")
+    if data.status != p.status:
+        was_closed, p.status = p.status in projects.CLOSED, data.status
+        closed = data.status in projects.CLOSED
+        p.closed, p.closed_by = (utcnow(), u.name or u.email) if closed else (None, "")
+        audit(db, request, u, "finish" if data.status == "done" else "reopen" if was_closed and not closed else "update", "project", pid, p.org_id, f"{p.name}: {data.status}")
+        db.commit()
+    return project_out(db, p)
+
+
+@app.delete("/api/projects/{pid}")
+def delete_project(pid: int, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    p = get_or_404(db, Project, pid)
+    projects.drop(db, p)
+    audit(db, request, u, "delete", "project", pid, p.org_id, p.name)
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/tasks")
+def add_project_task(pid: int, data: TaskIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    p = _open_project(db, pid)
+    tasks = projects.tasks_of(db, pid)
+    if len(tasks) >= projects.MAX_TASKS:
+        raise HTTPException(400, f"A project can have up to {projects.MAX_TASKS} tasks")
+    same = [t.sort for t in tasks if t.section == data.section.strip()]
+    t = ProjectTask(project_id=pid, state="open", sort=max(same or [x.sort for x in tasks] or [0]) + 1)
+    _fill_task(db, t, data, u)
+    db.add(t)
+    audit(db, request, u, "task", "project", pid, p.org_id, f"added: {t.title}")
+    db.commit()
+    return projects.task_out(p, t)
+
+
+def _project_task(db, tid):
+    t = get_or_404(db, ProjectTask, tid)
+    return t, _open_project(db, t.project_id)
+
+
+@app.put("/api/project-tasks/{tid}")
+def update_project_task(tid: int, data: TaskIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t, p = _project_task(db, tid)
+    _fill_task(db, t, data, u)
+    audit(db, request, u, "task", "project", p.id, p.org_id, f"{t.state}: {t.title}")
+    db.commit()
+    return projects.task_out(p, t)
+
+
+@app.put("/api/project-tasks/{tid}/state")
+def set_project_task_state(tid: int, data: TaskStateIn, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t, p = _project_task(db, tid)
+    _set_state(t, data.state, u)
+    audit(db, request, u, "task", "project", p.id, p.org_id, f"{t.state}: {t.title}")
+    db.commit()
+    return projects.task_out(p, t)
+
+
+@app.delete("/api/project-tasks/{tid}")
+def delete_project_task(tid: int, request: Request, u: User = Depends(editor), db=Depends(get_db)):
+    t, p = _project_task(db, tid)
+    db.delete(t)
+    audit(db, request, u, "task", "project", p.id, p.org_id, f"deleted: {t.title}")
+    db.commit()
+    return {"ok": True}
+
+
+@app.get("/api/project-templates")
+def list_project_templates(u: User = Depends(current_user), db=Depends(get_db)):
+    return projects.templates(db)
+
+
+def _save_project_template(db, request, u, slug, data):
+    name, text = data.name.strip(), data.text.strip()
+    if not name:
+        raise HTTPException(400, "Enter a template name")
+    try:
+        checklists.parse(text)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    own = get_setting(db, "project_templates") or {}
+    own[slug] = {"name": name, "text": text}
+    put_setting(db, "project_templates", own)
+    audit(db, request, u, "update", "project template", detail=name)
+    db.commit()
+    return next(t for t in projects.templates(db) if t["slug"] == slug)
+
+
+@app.post("/api/project-templates")
+def add_project_template(data: ProjectTemplateIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    return _save_project_template(db, request, u, f"custom-{secrets.token_hex(4)}", data)
+
+
+@app.put("/api/project-templates/{name}")
+def save_project_template(name: str, data: ProjectTemplateIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    if name not in {t["slug"] for t in projects.templates(db)}:
+        raise HTTPException(404, "Template not found")
+    return _save_project_template(db, request, u, name, data)
+
+
+@app.delete("/api/project-templates/{name}")
+def delete_project_template(name: str, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    """Deletes a template added here, or puts a built-in one back the way it was."""
+    own = get_setting(db, "project_templates") or {}
+    old = own.pop(name, None)
+    if not old:
+        raise HTTPException(404, "There are no changes to remove")
+    put_setting(db, "project_templates", own)
+    audit(db, request, u, "delete", "project template", detail=old["name"])
+    db.commit()
+    return {"ok": True}
+
+
+@app.post("/api/projects/{pid}/template")
+def project_as_template(pid: int, data: NameIn, request: Request, u: User = Depends(admin), db=Depends(get_db)):
+    """Saves a project's tasks as a new template."""
+    p = get_or_404(db, Project, pid)
+    text = projects.as_template(p, projects.tasks_of(db, pid))
+    return _save_project_template(db, request, u, f"custom-{secrets.token_hex(4)}", ProjectTemplateIn.model_construct(name=data.name, text=text))
+
+
 # --------------------------------------------------------------------------- onboarding and offboarding documents
 class GenerateIn(BaseModel):
     template: str
@@ -1777,6 +2016,9 @@ def search(q: str, u: User = Depends(current_user), db=Depends(get_db)):
     for o in orgs.values():
         if q.lower() in o.name.lower() or q.lower() in (o.short_name or "").lower():
             res.append({"kind": "org", "id": o.id, "label": o.name, "sub": o.org_type, "icon": "building-2"})
+    for p in db.scalars(select(Project).where(or_(func.lower(Project.name).like(like), func.lower(Project.description).like(like))).limit(30)):
+        res.append({"kind": "project", "id": p.id, "label": p.name, "icon": "folder-kanban",
+                    "sub": f"Project · {orgs[p.org_id].name if p.org_id in orgs else ''}"})
     for r in db.scalars(select(Record).where(or_(func.lower(Record.name).like(like), func.lower(cast(Record.data, String)).like(like),
                                                  func.lower(Record.tags).like(like))).limit(60)):
         t = types.get(r.type_id)
@@ -1871,6 +2113,7 @@ def dashboard(u: User = Depends(current_user), db=Depends(get_db)):
                    "passwords": len(pws), "documents": len(docs)},
         "expirations": expirations(db),
         "checklists": _summaries(db, active=True),
+        "projects": _projects(db, Project.status == "active"),
         "rotation_due": [pw_out(p) | {"org_name": orgmap.get(p.org_id, "")} for p in pws if pw_out(p)["overdue"]],
         "stale_docs": [doc_out(d, False) | {"org_name": orgmap.get(d.org_id, "Global KB")} for d in docs if doc_out(d, False)["stale"]][:25],
         "health": sorted([{"org_id": o.id, "name": o.name, "score": org_health(db, o.id)["score"]} for o in orgs], key=lambda x: x["score"]),
@@ -1955,6 +2198,7 @@ def full_backup(request: Request, include_secrets: bool = False, u: User = Depen
         "documents": rows(Document, doc_out),
         "relations": rows(Relation, lambda r: {"a_kind": r.a_kind, "a_id": r.a_id, "b_kind": r.b_kind, "b_id": r.b_id, "note": r.note}),
         "checklists": rows(Checklist, lambda c: checklists.summary(db, c, "") | {"tasks": [checklists.task_out(t) for t in checklists.tasks_of(db, c.id)]}),
+        "projects": rows(Project, lambda p: projects.summary(db, p, "") | {"tasks": [projects.task_out(p, t) for t in projects.tasks_of(db, p.id)]}),
         "passwords": rows(Password, lambda p: pw_out(p) | ({"password": decrypt(p.secret_enc), "notes": decrypt(p.notes_enc)} if include_secrets else {})),
     }
     audit(db, request, u, "backup", "system", detail=f"include_secrets={include_secrets}")
@@ -2131,6 +2375,7 @@ class AlertsIn(BaseModel):
     sync_failures: bool = True
     backups: bool = True
     checklists: bool = True
+    projects: bool = True
     email_to: str = ""
     email_from: str = ""
     smtp_host: str = ""

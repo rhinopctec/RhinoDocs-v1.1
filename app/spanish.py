@@ -25,12 +25,133 @@ WORDS = {
     "expires in 1 day": "vence en 1 día", "expires in {0} days": "vence en {0} días", "due": "pendiente desde el",
     "Expiring": "Vencimientos", "Passwords due for rotation": "Contraseñas por cambiar", "Integrations not syncing": "Integraciones sin sincronizar",
     "Backup problems": "Problemas con las copias de seguridad", "Onboarding and offboarding": "Altas y bajas de clientes",
-    "onboarding": "alta", "offboarding": "baja", "was due": "debía estar lista el", "And {0} more.": "Y {0} más.", "Open": "Abrir",
+    "onboarding": "alta", "offboarding": "baja", "was due": "debía estar lista el", "was due to finish": "debía terminar el", "Projects": "Proyectos", "And {0} more.": "Y {0} más.", "Open": "Abrir",
     "weekly summary": "resumen semanal", "1 item needs attention": "1 elemento requiere atención", "{0} items need attention": "{0} elementos requieren atención",
     "test message": "mensaje de prueba", "Alerts from {0} will arrive here.": "Las alertas de {0} llegarán aquí.",
 }
 
 KINDS = {"onboarding": "Alta", "offboarding": "Baja"}
+
+PROJECTS = {"microsoft-365-migration": ("Migración a Microsoft 365", """# Planificación
+0 | Acordar el alcance, las fechas y el precio | Buzones, buzones compartidos, calendarios, archivos y equipos
+1 | Hacer una lista de todos los buzones, alias y grupos, con su tamaño
+2 | Comprobar que el cliente tiene acceso al DNS del dominio
+3 | Elegir las licencias y pedirlas
+5 | Explicar a los usuarios qué va a cambiar y cuándo
+
+# Preparación
+7 | Crear el inquilino y nuestras cuentas de administrador, con autenticación multifactor
+8 | Agregar y verificar el dominio | No cambiar todavía los registros de correo
+9 | Crear los usuarios, grupos y buzones compartidos
+10 | Iniciar la primera copia del correo
+12 | Probar con uno o dos usuarios
+
+# Cambio
+14 | Reducir el tiempo de vida (TTL) de los registros de correo | Hacerlo un día antes de cambiarlos
+15 | Apuntar los registros de correo a Microsoft 365 | MX, SPF, DKIM, DMARC y autodiscover
+15 | Copiar el correo que llegó después de la primera copia
+16 | Configurar Outlook y los teléfonos de cada usuario
+16 | Probar el envío y la recepción, dentro y fuera de la empresa
+
+# Cierre
+18 | Configurar la copia de seguridad de Microsoft 365
+20 | Activar los ajustes de seguridad acordados
+22 | Actualizar la documentación, las licencias y las contraseñas
+30 | Cancelar el servicio de correo anterior | Solo cuando el cliente confirme que no falta nada
+"""), "server-replacement": ("Reemplazo de servidor", """# Planificación
+0 | Hacer una lista de los roles, carpetas compartidas, aplicaciones y tareas programadas del servidor anterior
+1 | Comprobar la compatibilidad y las licencias de las aplicaciones con el nuevo sistema operativo
+2 | Acordar el equipo, el precio y la ventana de mantenimiento
+3 | Pedir el servidor, las licencias y la garantía
+
+# Instalación
+14 | Montar el servidor en el rack y conectarlo al UPS
+14 | Actualizar el firmware y configurar los discos
+15 | Instalar el sistema operativo, las actualizaciones y el software de seguridad
+16 | Configurar el monitoreo y la copia de seguridad
+17 | Instalar los roles y las aplicaciones
+
+# Traslado
+19 | Hacer una copia completa del servidor anterior y probar una restauración
+20 | Copiar los datos por primera vez
+21 | Trasladar los roles, las carpetas compartidas y las aplicaciones | En la ventana de mantenimiento acordada
+21 | Probar con un usuario el inicio de sesión, los archivos compartidos, la impresión y cada aplicación
+22 | Corregir lo que aún apunta al servidor anterior | Scripts, impresoras, escáneres y accesos directos
+
+# Cierre
+28 | Confirmar que las copias del nuevo servidor se ejecutan y se pueden restaurar
+35 | Apagar el servidor anterior | Conservarlo el tiempo acordado antes de borrarlo
+40 | Borrar o reciclar los discos anteriores y guardar el certificado
+40 | Actualizar la documentación, el diagrama y la fecha de garantía
+"""), "firewall-network-upgrade": ("Renovación de firewall o red", """# Planificación
+0 | Documentar las redes, reglas, VPN y redirecciones de puertos actuales
+1 | Revisar el sitio | Cableado, energía, espacio en el rack y cobertura Wi-Fi
+3 | Diseñar las nuevas redes, direcciones y nombres de Wi-Fi
+4 | Acordar el precio y la ventana de mantenimiento
+5 | Pedir los equipos y las licencias
+
+# Preparación
+12 | Actualizar el firmware y configurar los equipos antes de la visita
+13 | Revisar las reglas anteriores y pasar solo las que aún se necesitan
+14 | Exportar la configuración anterior, por si hay que volver atrás
+
+# Instalación
+15 | Instalar los equipos nuevos | En la ventana de mantenimiento acordada
+15 | Probar internet, teléfonos, impresoras, VPN y Wi-Fi en todas las áreas
+15 | Etiquetar los cables y puertos, y fotografiar el rack
+
+# Cierre
+16 | Cambiar las contraseñas de fábrica y guardar las nuevas en la aplicación
+17 | Agregar los equipos al monitoreo
+17 | Guardar una copia de la nueva configuración
+18 | Actualizar la documentación y el diagrama de red
+22 | Comprobar con el cliente que todo funciona
+"""), "computer-refresh": ("Renovación de computadores", """# Planificación
+0 | Hacer una lista de los computadores por reemplazar, con su usuario, antigüedad y garantía
+2 | Preguntar a cada usuario qué aplicaciones, impresoras y archivos necesita
+3 | Elegir los modelos y obtener la aprobación del cliente
+5 | Pedir los computadores, bases y adaptadores
+
+# Preparación
+14 | Etiquetar los computadores y agregarlos a la documentación
+15 | Instalar las actualizaciones, el software de seguridad, el monitoreo y las aplicaciones habituales
+16 | Acordar una hora con cada usuario
+
+# Cambio
+18 | Pasar los archivos, favoritos del navegador y firmas del usuario
+18 | Probar con el usuario el inicio de sesión, el correo, la impresión y las aplicaciones de negocio
+19 | Recoger el computador anterior y su cargador
+
+# Cierre
+25 | Preguntar a los usuarios si les faltan archivos o programas
+30 | Borrar los discos anteriores | Esperar a que los usuarios confirmen que no falta nada
+32 | Reciclar o revender los computadores anteriores y guardar el comprobante
+32 | Marcar los computadores anteriores como retirados
+"""), "office-move": ("Mudanza de oficina", """# Planificación
+0 | Obtener la nueva dirección, la fecha de la mudanza y el plano
+1 | Pedir internet para la nueva oficina | Puede tardar semanas, así que va primero
+3 | Visitar la nueva oficina | Cableado, energía, refrigeración, espacio en el rack y señal telefónica
+5 | Acordar quién traslada qué y quién estará presente ese día
+
+# Preparar la nueva oficina
+15 | Instalar y probar el cableado
+30 | Confirmar que internet funciona
+32 | Instalar los equipos de red y el Wi-Fi
+35 | Avisar de la mudanza a los proveedores de teléfono, alarma, impresoras y otros
+
+# Mudanza
+43 | Hacer una copia de seguridad completa y comprobarla
+44 | Fotografiar y etiquetar los equipos y cables
+45 | Apagar, trasladar y volver a conectar los servidores y la red
+45 | Instalar los puestos de trabajo, impresoras y teléfonos
+45 | Probar internet, teléfonos, impresión, archivos compartidos y VPN
+46 | Estar en el sitio el primer día laborable
+
+# Cierre
+50 | Cancelar internet y los servicios de la oficina anterior
+50 | Recoger todo lo que quede en la oficina anterior
+52 | Actualizar la dirección, los contactos, las redes y el diagrama
+""")}
 
 CHECKLISTS = {"onboarding": """# Contrato y arranque
 -21 | Obtener el contrato de servicio firmado | Adjuntarlo en Archivos
